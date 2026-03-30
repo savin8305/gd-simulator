@@ -1,0 +1,260 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ───────────────────────────────────────────────────────────────────
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum AuthProvider {
+  LOCAL
+  GOOGLE
+  GITHUB
+}
+
+enum SubscriptionPlan {
+  FREE
+  PRO
+  TEAM
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  CANCELLED
+  PAST_DUE
+}
+
+enum SimulationContext {
+  UG_PLACEMENT
+  MBA_ADMISSION
+  CORPORATE_HIRE
+  GOVT_SERVICES
+  DEBATE
+  CASE_STUDY
+  INTERVIEW
+}
+
+enum SessionStatus {
+  WAITING
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum ParticipantRole {
+  HOST
+  MEMBER
+  AI
+}
+
+enum MessageType {
+  TEXT
+  SYSTEM
+  AI_FEEDBACK
+  TYPING_INDICATOR
+}
+
+enum UsageType {
+  AI_TOKENS
+  SESSION
+  RECORDING
+}
+
+// ─── Models ──────────────────────────────────────────────────────────────────
+
+model User {
+  id            String   @id @default(uuid()) @db.Uuid
+  email         String   @unique
+  passwordHash  String?
+  name          String
+  avatarUrl     String?
+  role          UserRole @default(USER)
+  provider      AuthProvider @default(LOCAL)
+  providerId    String?
+  emailVerified Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  subscription  Subscription?
+  hostedSessions DiscussionSession[]
+  participants  SessionParticipant[]
+  evaluations   EvaluationReport[]
+  usageRecords  UsageRecord[]
+  leaderboard   Leaderboard?
+  createdPersonas AIPersona[]
+
+  @@index([email])
+  @@index([provider, providerId])
+  @@map("users")
+}
+
+model Subscription {
+  id                    String             @id @default(uuid()) @db.Uuid
+  userId                String             @unique @db.Uuid
+  plan                  SubscriptionPlan   @default(FREE)
+  status                SubscriptionStatus @default(ACTIVE)
+  tokensUsed            Int                @default(0)
+  tokensLimit           Int
+  sessionsUsed          Int                @default(0)
+  sessionsLimit         Int
+  currentPeriodStart    DateTime
+  currentPeriodEnd      DateTime
+  stripeCustomerId      String?
+  stripeSubscriptionId  String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("subscriptions")
+}
+
+model DiscussionSession {
+  id               String            @id @default(uuid()) @db.Uuid
+  hostId           String            @db.Uuid
+  title            String
+  topic            String
+  topicContext      String?
+  simulationContext SimulationContext
+  status           SessionStatus     @default(WAITING)
+  maxParticipants  Int               @default(8)
+  isPublic         Boolean           @default(true)
+  scheduledAt      DateTime?
+  startedAt        DateTime?
+  endedAt          DateTime?
+  recordingUrl     String?
+  createdAt        DateTime          @default(now())
+
+  host          User                 @relation(fields: [hostId], references: [id], onDelete: Cascade)
+  participants  SessionParticipant[]
+  messages      Message[]
+  evaluations   EvaluationReport[]
+  usageRecords  UsageRecord[]
+
+  @@index([hostId])
+  @@index([status])
+  @@map("discussion_sessions")
+}
+
+model SessionParticipant {
+  id          String          @id @default(uuid()) @db.Uuid
+  sessionId   String          @db.Uuid
+  userId      String?         @db.Uuid
+  aiPersonaId String?         @db.Uuid
+  role        ParticipantRole
+  joinedAt    DateTime        @default(now())
+  leftAt      DateTime?
+
+  session   DiscussionSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  user      User?             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  aiPersona AIPersona?        @relation(fields: [aiPersonaId], references: [id], onDelete: SetNull)
+  messages  Message[]
+
+  @@unique([sessionId, userId])
+  @@index([sessionId])
+  @@map("session_participants")
+}
+
+model Message {
+  id            String      @id @default(uuid()) @db.Uuid
+  sessionId     String      @db.Uuid
+  participantId String      @db.Uuid
+  content       String      @db.Text
+  messageType   MessageType
+  metadata      Json?
+  createdAt     DateTime    @default(now())
+
+  session     DiscussionSession  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  participant SessionParticipant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
+  @@index([createdAt])
+  @@map("messages")
+}
+
+model AIPersona {
+  id           String   @id @default(uuid()) @db.Uuid
+  name         String
+  role         String
+  personality  String
+  description  String   @db.Text
+  systemPrompt String   @db.Text
+  avatarUrl    String?
+  voiceId      String?
+  traits       Json
+  isDefault    Boolean  @default(false)
+  createdById  String?  @db.Uuid
+  createdAt    DateTime @default(now())
+
+  createdBy    User?              @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  participants SessionParticipant[]
+
+  @@map("ai_personas")
+}
+
+model EvaluationReport {
+  id                 String   @id @default(uuid()) @db.Uuid
+  sessionId          String   @db.Uuid
+  userId             String   @db.Uuid
+  overallScore       Float
+  contentLogic       Float
+  communication      Float
+  confidence         Float
+  listening          Float
+  leadership         Float
+  strengths          Json
+  weaknesses         Json
+  suggestions        Json
+  missedOpportunities Json
+  sentimentData      Json
+  transcript         Json
+  summary            String   @db.Text
+  verdict            String   @db.Text
+  createdAt          DateTime @default(now())
+
+  session DiscussionSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  user    User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("evaluation_reports")
+}
+
+model UsageRecord {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  type      UsageType
+  amount    Int
+  provider  String?
+  model     String?
+  sessionId String?   @db.Uuid
+  metadata  Json?
+  createdAt DateTime  @default(now())
+
+  user    User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session DiscussionSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([createdAt])
+  @@map("usage_records")
+}
+
+model Leaderboard {
+  id            String   @id @default(uuid()) @db.Uuid
+  userId        String   @unique @db.Uuid
+  totalSessions Int      @default(0)
+  avgScore      Float    @default(0)
+  bestScore     Float    @default(0)
+  streak        Int      @default(0)
+  rank          Int      @default(0)
+  updatedAt     DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("leaderboards")
+}

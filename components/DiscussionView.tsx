@@ -41,6 +41,8 @@ const DiscussionView: React.FC<DiscussionViewProps> = ({ topic, user, aiParticip
   const sourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
   const streamRef = useRef<MediaStream | null>(null);
   const sessionPromiseRef = useRef<Promise<any> | null>(null);
+  const liveSessionRef = useRef<any>(null);
+  const isLiveRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   // Critical: Accumulation refs for live transcription chunks
@@ -59,22 +61,28 @@ const DiscussionView: React.FC<DiscussionViewProps> = ({ topic, user, aiParticip
   useEffect(() => () => stopSession(), []);
 
   const stopSession = () => {
+    isLiveRef.current = false;
     setIsLive(false);
     setIsConnecting(false);
     setBridgeStatus('IDLE');
-    
+
     // Disconnect audio processor first to stop data flow
     if (scriptProcessorRef.current) {
       scriptProcessorRef.current.disconnect();
       scriptProcessorRef.current = null;
     }
 
-    if (sessionPromiseRef.current) {
-      sessionPromiseRef.current.then(s => { 
-        try { s.close(); } catch(e) {} 
+    // Close the live session
+    const session = liveSessionRef.current;
+    liveSessionRef.current = null;
+    if (session) {
+      try { session.close(); } catch(_) {}
+    } else if (sessionPromiseRef.current) {
+      sessionPromiseRef.current.then(s => {
+        try { s.close(); } catch(_) {}
       });
-      sessionPromiseRef.current = null;
     }
+    sessionPromiseRef.current = null;
 
     if (streamRef.current) {
       streamRef.current.getTracks().forEach(t => t.stop());
@@ -127,32 +135,31 @@ const DiscussionView: React.FC<DiscussionViewProps> = ({ topic, user, aiParticip
         model: 'gemini-2.5-flash-native-audio-preview-09-2025',
         callbacks: {
           onopen: () => {
+            sessionPromise.then(s => { liveSessionRef.current = s; });
+            isLiveRef.current = true;
             setIsLive(true);
             setIsConnecting(false);
             setBridgeStatus('STABLE');
             const source = inputCtx.createMediaStreamSource(stream);
             const scriptProcessor = inputCtx.createScriptProcessor(4096, 1, 1);
             scriptProcessorRef.current = scriptProcessor;
-            
+
             scriptProcessor.onaudioprocess = (e) => {
-              // Ensure we are still live before processing/sending
-              if (!scriptProcessorRef.current) return;
-              
+              // Guard: bail immediately if session is no longer live
+              if (!isLiveRef.current || !scriptProcessorRef.current || !liveSessionRef.current) return;
+
               const inputData = e.inputBuffer.getChannelData(0);
               let sum = 0;
               for(let i=0; i<inputData.length; i++) sum += inputData[i]*inputData[i];
               setUserVol(Math.sqrt(sum/inputData.length));
-              
-              sessionPromise.then(s => {
-                // Double check if session is still the active one to prevent late sending errors
-                if (!isMuted && sessionPromiseRef.current === sessionPromise) {
-                   try {
-                     s.sendRealtimeInput({ media: createBlob(inputData) });
-                   } catch (err) {
-                     console.warn("Audio stream send failed (Session likely closed):", err);
-                   }
-                }
-              });
+
+              if (isMuted || !isLiveRef.current) return;
+              try {
+                liveSessionRef.current.sendRealtimeInput({ media: createBlob(inputData) });
+              } catch (_) {
+                // WebSocket closing — stop further attempts
+                isLiveRef.current = false;
+              }
             };
             source.connect(scriptProcessor);
             scriptProcessor.connect(inputCtx.destination);
@@ -236,12 +243,16 @@ const DiscussionView: React.FC<DiscussionViewProps> = ({ topic, user, aiParticip
               setCurrentOutputTranscription('');
             }
           },
-          onerror: (e) => { 
+          onerror: (e) => {
             console.error("Live Bridge Error:", e);
-            setBridgeStatus('FAULT'); 
-            stopSession(); 
+            setBridgeStatus('FAULT');
+            stopSession();
           },
-          onclose: () => setIsLive(false)
+          onclose: () => {
+            // Immediately kill the ref so no audio callbacks can send
+            isLiveRef.current = false;
+            stopSession();
+          }
         },
         config: {
           responseModalities: [Modality.AUDIO],
