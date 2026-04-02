@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@prisma/client": "^6.3.0",
-    "@arenagd/shared": "*"
+    "@arenagd/shared": "workspace:*"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",

@@ -1,418 +1,335 @@
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { Participant, GDMessage, VoiceName, DifficultyLevel } from '../types';
+import { DIFFICULTY_CONFIGS } from '../constants';
+import { generateResponse, DiscussionContext } from '../services/discussionEngine';
+import { getBestProvider } from '../services/aiService';
+import { isModelReady, getModelStatus, getModelProgress } from '../services/localLLM';
+import {
+  startListening, stopListening, speak, stopSpeaking,
+  isSpeechRecognitionSupported, isSpeechSynthesisSupported, preloadVoices,
+} from '../services/speechService';
 
-// @ts-nocheck
-import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { LiveServerMessage, Modality } from '@google/genai';
-import { Participant, GDMessage, VoiceName } from '../types';
-import { decodeBase64Audio, decodeAudioData, getGeminiClient } from '../services/geminiService';
-import { createBlob } from '../services/audioUtils';
+export type EngineMode = 'local' | 'cloud';
 
 interface DiscussionViewProps {
   topic: { title: string; context: string };
   user: { name: string; avatar: string };
   aiParticipants: Participant[];
+  difficulty: DifficultyLevel;
+  engineMode: EngineMode;
   onEnd: (history: GDMessage[], metrics: any) => void;
 }
 
-const DiscussionView: React.FC<DiscussionViewProps> = ({ topic, user, aiParticipants, onEnd }) => {
+const DiscussionView: React.FC<DiscussionViewProps> = ({ topic, user, aiParticipants, difficulty, engineMode, onEnd }) => {
   const [messages, setMessages] = useState<GDMessage[]>([]);
   const [isLive, setIsLive] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [activeSpeaker, setActiveSpeaker] = useState<string | null>(null);
-  const [bridgeStatus, setBridgeStatus] = useState<'IDLE' | 'CONNECTING' | 'STABLE' | 'DEGRADED' | 'FAULT'>('IDLE');
+  const [connectionError, setConnectionError] = useState<string | null>(null);
+  const [elapsedTime, setElapsedTime] = useState(0);
+  const [isAIThinking, setIsAIThinking] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [autoScroll, setAutoScroll] = useState(true);
-  const [connectionError, setConnectionError] = useState<string | null>(null);
-  
-  const [sessionVoice, setSessionVoice] = useState<VoiceName>(aiParticipants[0]?.voiceName || 'Zephyr');
-  const [userVol, setUserVol] = useState(0);
-  const [userConfidence, setUserConfidence] = useState<number>(50);
+  const [currentTranscript, setCurrentTranscript] = useState('');
 
-  const [currentInputTranscription, setCurrentInputTranscription] = useState('');
-  const [currentOutputTranscription, setCurrentOutputTranscription] = useState('');
-
-  // Refs for tracking mutable state without re-renders or stale closures
   const interruptionCountRef = useRef(0);
-  const nextStartTimeRef = useRef(0);
-  const audioContextRef = useRef<AudioContext | null>(null);
-  const inputContextRef = useRef<AudioContext | null>(null);
-  const outputNodeRef = useRef<GainNode | null>(null);
-  const scriptProcessorRef = useRef<ScriptProcessorNode | null>(null);
-  const sourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
-  const streamRef = useRef<MediaStream | null>(null);
-  const sessionPromiseRef = useRef<Promise<any> | null>(null);
-  const liveSessionRef = useRef<any>(null);
   const isLiveRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const startTimeRef = useRef(0);
+  const messagesRef = useRef<GDMessage[]>([]);
+  const isThinkingRef = useRef(false);
+  const isMutedRef = useRef(false);
 
-  // Critical: Accumulation refs for live transcription chunks
-  const inputTranscriptionRef = useRef('');
-  const outputTranscriptionRef = useRef('');
+  useEffect(() => { messagesRef.current = messages; }, [messages]);
+  useEffect(() => { isThinkingRef.current = isAIThinking; }, [isAIThinking]);
+  useEffect(() => { isMutedRef.current = isMuted; }, [isMuted]);
 
-  // Active Floor Tracking
-  const floorOccupantRef = useRef<string | null>(null);
+  const diffConfig = DIFFICULTY_CONFIGS[difficulty];
 
   useEffect(() => {
-    if (autoScroll && scrollRef.current) {
-      scrollRef.current.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
-    }
-  }, [messages, currentInputTranscription, currentOutputTranscription, autoScroll]);
+    if (autoScroll && scrollRef.current) scrollRef.current.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
+  }, [messages, currentTranscript, autoScroll, isAIThinking]);
 
-  useEffect(() => () => stopSession(), []);
+  useEffect(() => () => { stopSession(); if (timerRef.current) clearInterval(timerRef.current); }, []);
 
-  const stopSession = () => {
-    isLiveRef.current = false;
-    setIsLive(false);
-    setIsConnecting(false);
-    setBridgeStatus('IDLE');
+  useEffect(() => {
+    if (isLive) {
+      startTimeRef.current = Date.now();
+      timerRef.current = setInterval(() => setElapsedTime(Math.floor((Date.now() - startTimeRef.current) / 1000)), 1000);
+    } else { if (timerRef.current) clearInterval(timerRef.current); }
+    return () => { if (timerRef.current) clearInterval(timerRef.current); };
+  }, [isLive]);
 
-    // Disconnect audio processor first to stop data flow
-    if (scriptProcessorRef.current) {
-      scriptProcessorRef.current.disconnect();
-      scriptProcessorRef.current = null;
-    }
+  const fmt = (s: number) => `${Math.floor(s / 60).toString().padStart(2, '0')}:${(s % 60).toString().padStart(2, '0')}`;
 
-    // Close the live session
-    const session = liveSessionRef.current;
-    liveSessionRef.current = null;
-    if (session) {
-      try { session.close(); } catch(_) {}
-    } else if (sessionPromiseRef.current) {
-      sessionPromiseRef.current.then(s => {
-        try { s.close(); } catch(_) {}
-      });
-    }
-    sessionPromiseRef.current = null;
+  const personaInstructions = useMemo(() =>
+    aiParticipants.map(p => `[${p.name}]: ${p.stance || p.description}`).join('\n'), [aiParticipants]);
 
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach(t => t.stop());
-      streamRef.current = null;
-    }
-    
-    if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
-      audioContextRef.current.close().catch(console.error);
-      audioContextRef.current = null;
-    }
-    
-    if (inputContextRef.current && inputContextRef.current.state !== 'closed') {
-      inputContextRef.current.close().catch(console.error);
-      inputContextRef.current = null;
-    }
-    
-    sourcesRef.current.forEach(s => { try { s.stop(); } catch(e){} });
-    sourcesRef.current.clear();
-  };
+  const makeCtx = useCallback((h: GDMessage[]): DiscussionContext => ({
+    personaInstructions, history: h.map(m => ({ sender: m.sender, text: m.text, isUser: m.isUser })),
+    difficulty, userName: user.name, topic: topic.title,
+  }), [personaInstructions, difficulty, user.name, topic.title]);
 
-  const startSession = async () => {
-    setIsConnecting(true);
-    setConnectionError(null);
-    setBridgeStatus('CONNECTING');
-    
+  const getAIResponse = useCallback(async (h: GDMessage[]) => {
+    try { return await generateResponse(makeCtx(h)); }
+    catch (e: any) { console.error('AI error:', e); setConnectionError(e.message); return null; }
+  }, [makeCtx]);
+
+  const handleUserSpeech = useCallback(async (transcript: string) => {
+    if (!transcript.trim() || isThinkingRef.current) return;
+    const userMsg: GDMessage = { sender: user.name, text: transcript.trim(), timestamp: Date.now(), isUser: true };
+    setMessages(prev => [...prev, userMsg]);
+    setCurrentTranscript('');
+    setActiveSpeaker(null);
+    setIsAIThinking(true);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      streamRef.current = stream;
-      
-      const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)({ sampleRate: 24000 });
-      const inputCtx = new (window.AudioContext || (window as any).webkitAudioContext)({ sampleRate: 16000 });
-      
-      // Ensure audio contexts are active (browser requirement)
-      if (audioCtx.state === 'suspended') await audioCtx.resume();
-      if (inputCtx.state === 'suspended') await inputCtx.resume();
-      
-      const outputNode = audioCtx.createGain();
-      outputNode.connect(audioCtx.destination);
-      
-      audioContextRef.current = audioCtx;
-      inputContextRef.current = inputCtx;
-      outputNodeRef.current = outputNode;
-
-      const personaInstructions = aiParticipants.map(p => `[${p.name}]: ${p.stance || p.description}`).join('\n');
-      const systemInstruction = `You are simulated participants in a GD. Roles:\n${personaInstructions}\nAlways prefix your speech with your [Name]. Candidate: ${user.name}`;
-
-      // Use rotated key from pool
-      const ai = getGeminiClient();
-      const sessionPromise = ai.live.connect({
-        model: 'gemini-2.5-flash-native-audio-preview-09-2025',
-        callbacks: {
-          onopen: () => {
-            sessionPromise.then(s => { liveSessionRef.current = s; });
-            isLiveRef.current = true;
-            setIsLive(true);
-            setIsConnecting(false);
-            setBridgeStatus('STABLE');
-            const source = inputCtx.createMediaStreamSource(stream);
-            const scriptProcessor = inputCtx.createScriptProcessor(4096, 1, 1);
-            scriptProcessorRef.current = scriptProcessor;
-
-            scriptProcessor.onaudioprocess = (e) => {
-              // Guard: bail immediately if session is no longer live
-              if (!isLiveRef.current || !scriptProcessorRef.current || !liveSessionRef.current) return;
-
-              const inputData = e.inputBuffer.getChannelData(0);
-              let sum = 0;
-              for(let i=0; i<inputData.length; i++) sum += inputData[i]*inputData[i];
-              setUserVol(Math.sqrt(sum/inputData.length));
-
-              if (isMuted || !isLiveRef.current) return;
-              try {
-                liveSessionRef.current.sendRealtimeInput({ media: createBlob(inputData) });
-              } catch (_) {
-                // WebSocket closing — stop further attempts
-                isLiveRef.current = false;
-              }
-            };
-            source.connect(scriptProcessor);
-            scriptProcessor.connect(inputCtx.destination);
-          },
-          onmessage: async (msg: LiveServerMessage) => {
-            const base64Audio = msg.serverContent?.modelTurn?.parts[0]?.inlineData?.data;
-            if (base64Audio && audioContextRef.current) {
-              const ctx = audioContextRef.current;
-              nextStartTimeRef.current = Math.max(nextStartTimeRef.current, ctx.currentTime);
-              const audioBuffer = await decodeAudioData(decodeBase64Audio(base64Audio), ctx, 24000, 1);
-              const source = ctx.createBufferSource();
-              source.buffer = audioBuffer;
-              source.connect(outputNodeRef.current!);
-              source.addEventListener('ended', () => {
-                sourcesRef.current.delete(source);
-                if (sourcesRef.current.size === 0) {
-                  setActiveSpeaker(null);
-                  floorOccupantRef.current = null;
-                }
-              });
-              source.start(nextStartTimeRef.current);
-              nextStartTimeRef.current += audioBuffer.duration;
-              sourcesRef.current.add(source);
-            }
-
-            if (msg.serverContent?.interrupted) {
-              interruptionCountRef.current++;
-              sourcesRef.current.forEach(s => { try { s.stop(); } catch(e){} });
-              sourcesRef.current.clear();
-              nextStartTimeRef.current = 0;
-              setActiveSpeaker(null);
-              floorOccupantRef.current = null;
-            }
-
-            if (msg.serverContent?.outputTranscription) {
-              const text = msg.serverContent.outputTranscription.text;
-              const speakerMatch = text.match(/\[(.*?)\]/);
-              const newSpeaker = speakerMatch ? speakerMatch[1] : activeSpeaker;
-
-              // ADVANCED INTERRUPTION DETECTION
-              if (floorOccupantRef.current && newSpeaker && floorOccupantRef.current !== newSpeaker) {
-                if (sourcesRef.current.size > 0 || inputTranscriptionRef.current) {
-                  interruptionCountRef.current++;
-                }
-              }
-
-              outputTranscriptionRef.current += text;
-              setCurrentOutputTranscription(prev => prev + text);
-              if (newSpeaker) {
-                setActiveSpeaker(newSpeaker);
-                floorOccupantRef.current = newSpeaker;
-              }
-            } else if (msg.serverContent?.inputTranscription) {
-              const text = msg.serverContent.inputTranscription.text;
-              
-              if (floorOccupantRef.current && floorOccupantRef.current !== user.name) {
-                interruptionCountRef.current++;
-              }
-
-              inputTranscriptionRef.current += text;
-              setCurrentInputTranscription(prev => prev + text);
-              setActiveSpeaker(user.name);
-              floorOccupantRef.current = user.name;
-            }
-
-            if (msg.serverContent?.turnComplete) {
-              const finIn = inputTranscriptionRef.current.trim();
-              const finOut = outputTranscriptionRef.current.trim();
-              const newMsgs = [];
-              if (finIn) newMsgs.push({ sender: user.name, text: finIn, timestamp: Date.now(), isUser: true });
-              if (finOut) {
-                const sMatch = finOut.match(/^\[(.*?)\]/);
-                newMsgs.push({ sender: sMatch ? sMatch[1] : 'AI', text: finOut.replace(/^\[.*?\]:\s*/, ''), timestamp: Date.now(), isUser: false });
-              }
-              if (newMsgs.length > 0) setMessages(prev => [...prev, ...newMsgs]);
-              
-              // Reset accumulation refs for next turn
-              inputTranscriptionRef.current = '';
-              outputTranscriptionRef.current = '';
-              setCurrentInputTranscription('');
-              setCurrentOutputTranscription('');
-            }
-          },
-          onerror: (e) => {
-            console.error("Live Bridge Error:", e);
-            setBridgeStatus('FAULT');
-            stopSession();
-          },
-          onclose: () => {
-            // Immediately kill the ref so no audio callbacks can send
-            isLiveRef.current = false;
-            stopSession();
-          }
-        },
-        config: {
-          responseModalities: [Modality.AUDIO],
-          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: sessionVoice } } },
-          systemInstruction,
-          outputAudioTranscription: {},
-          inputAudioTranscription: {},
-        }
-      });
-      sessionPromiseRef.current = sessionPromise;
-    } catch (err: any) {
-      setConnectionError(err.message);
-      setBridgeStatus('FAULT');
-      setIsConnecting(false);
+      stopListening();
+      const result = await getAIResponse([...messagesRef.current, userMsg]);
+      if (!isLiveRef.current) return;
+      if (result?.text) {
+        setMessages(prev => [...prev, { sender: result.speaker, text: result.text, timestamp: Date.now(), isUser: false }]);
+        setActiveSpeaker(result.speaker);
+        if (isSpeechSynthesisSupported()) { try { await speak(result.text, result.speaker); } catch (_) {} }
+      }
+      setActiveSpeaker(null);
+    } finally {
+      setIsAIThinking(false);
+      if (isLiveRef.current) beginListening();
     }
-  };
+  }, [user.name, getAIResponse]);
 
-  const handleEnd = () => {
-    onEnd(messages, { interruptionCount: interruptionCountRef.current });
-    stopSession();
-  };
+  const beginListening = useCallback(() => {
+    let pending = '';
+    let silenceTimer: ReturnType<typeof setTimeout> | null = null;
+    startListening({
+      continuous: true, interimResults: true,
+      onResult: (t, isFinal) => {
+        if (isMutedRef.current) return;
+        setActiveSpeaker(user.name);
+        if (isFinal) {
+          pending += ' ' + t;
+          setCurrentTranscript('');
+          if (silenceTimer) clearTimeout(silenceTimer);
+          silenceTimer = setTimeout(() => { const f = pending.trim(); pending = ''; if (f) handleUserSpeech(f); }, 1200);
+        } else { setCurrentTranscript(pending + ' ' + t); }
+      },
+      onEnd: () => {},
+      onError: (e) => { if (!e.includes('No speech')) setConnectionError(e); },
+    });
+  }, [user.name, handleUserSpeech]);
 
-  const allParticipants = useMemo(() => [
-    { id: 'user', name: user.name, role: 'CANDIDATE', avatar: user.avatar, isAI: false, gender: 'MALE', voiceName: 'Zephyr' },
-    ...aiParticipants
+  const startSession = useCallback(async () => {
+    setIsConnecting(true); setConnectionError(null);
+    if (!isSpeechRecognitionSupported()) {
+      setConnectionError('Speech recognition not supported. Use Chrome or Edge.');
+      setIsConnecting(false); return;
+    }
+    await preloadVoices();
+    isLiveRef.current = true; setIsLive(true); setIsConnecting(false);
+    beginListening();
+
+    // Opening statement
+    setIsAIThinking(true);
+    try {
+      const result = await getAIResponse([]);
+      if (!isLiveRef.current) return;
+      if (result?.text) {
+        setMessages(prev => [...prev, { sender: result.speaker, text: result.text, timestamp: Date.now(), isUser: false }]);
+        setActiveSpeaker(result.speaker);
+        if (isSpeechSynthesisSupported()) { try { await speak(result.text, result.speaker); } catch (_) {} }
+        setActiveSpeaker(null);
+      }
+    } finally { setIsAIThinking(false); }
+  }, [beginListening, getAIResponse]);
+
+  const stopSession = () => { isLiveRef.current = false; setIsLive(false); stopListening(); stopSpeaking(); };
+  const handleEnd = () => { onEnd(messages, { interruptionCount: interruptionCountRef.current, duration: elapsedTime }); stopSession(); };
+
+  const allP = useMemo(() => [
+    { id: 'user', name: user.name, avatar: user.avatar, isAI: false },
+    ...aiParticipants.map(p => ({ id: p.id, name: p.name, avatar: p.avatar, isAI: true })),
   ], [user, aiParticipants]);
 
-  const getParticipantStyle = (index: number) => {
-    const total = allParticipants.length;
-    const rx = 38; 
-    const ry = 30;
-    const angle = (index / total) * (2 * Math.PI) - Math.PI / 2;
-    const x = 50 + rx * Math.cos(angle);
-    const y = 50 + ry * Math.sin(angle);
-    return { left: `${x}%`, top: `${y}%`, transform: `translate(-50%, -50%)`, zIndex: Math.round(y * 10) };
+  const getPos = (i: number) => {
+    const a = (i / allP.length) * (2 * Math.PI) - Math.PI / 2;
+    return { left: `${50 + 36 * Math.cos(a)}%`, top: `${50 + 28 * Math.sin(a)}%`, transform: 'translate(-50%,-50%)' };
   };
 
+  // Show what AI engine will actually be used (matches discussionEngine priority)
+  const modelStatus = getModelStatus();
+  const modelProg = getModelProgress();
+  const providerName = isModelReady() ? 'Local AI' : getBestProvider()?.toUpperCase() || (modelStatus === 'loading' ? `Loading ${modelProg}%` : 'Fallback');
+
   return (
-    <div className="h-[calc(100vh-64px)] w-full flex bg-slate-50 relative overflow-hidden">
-      <div className={`flex-1 relative flex items-center justify-center p-8 transition-all duration-1000 order-2 lg:order-1 ${sidebarOpen ? 'lg:pr-[500px]' : ''}`}>
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(99,102,241,0.06),transparent_70%)]"></div>
-        
-        <div className="absolute top-8 left-8 flex flex-col gap-4 z-[100] w-full max-w-[320px]">
-          <div className="bg-slate-900/95 backdrop-blur-2xl border border-white/10 p-6 rounded-[2.5rem] shadow-2xl">
-            <div className="flex justify-between items-center mb-6">
-              <div className="flex items-center gap-3">
-                <div className={`w-2 h-2 rounded-full ${bridgeStatus === 'STABLE' ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`}></div>
-                <span className="text-[9px] font-black uppercase tracking-[0.3em] text-white/40">Neural Sync</span>
-              </div>
-              <span className="text-[9px] font-black text-indigo-400 uppercase tracking-widest">Interrupted: {interruptionCountRef.current}</span>
+    <div className="h-[calc(100vh-56px)] w-full flex bg-gray-50 relative overflow-hidden">
+      {/* Arena */}
+      <div className={`flex-1 relative flex items-center justify-center p-6 transition-all duration-300 ${sidebarOpen ? 'lg:pr-[420px]' : ''}`}>
+        {/* HUD top-left */}
+        <div className="absolute top-4 left-4 z-50 card-elevated rounded-xl p-4 w-64">
+          <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center gap-2">
+              <div className={`status-dot ${isLive ? 'status-online animate-pulse' : 'status-offline'}`} />
+              <span className="text-xs font-medium text-gray-500">{isLive ? 'Live' : 'Ready'}</span>
             </div>
-            
-            <div className="space-y-4">
-              <div className="flex justify-between items-center text-[9px] font-black text-white/30 uppercase tracking-widest">
-                 <span>Confidence</span>
-                 <span className="text-indigo-400">{userConfidence}%</span>
-              </div>
-              <div className="h-1 bg-white/5 rounded-full overflow-hidden">
-                <div className="h-full bg-indigo-500 transition-all" style={{ width: `${userConfidence}%` }}></div>
-              </div>
-            </div>
+            <span className="text-xs font-semibold text-gray-900">{fmt(elapsedTime)}</span>
+          </div>
+          <div className="flex items-center gap-2 mb-3">
+            <span className="chip text-[11px]">
+              <i className={`fa-solid ${diffConfig.icon} text-[9px]`} />{diffConfig.label}
+            </span>
+            <span className="chip text-[11px]">
+              <i className="fa-solid fa-bolt text-[9px]" />{providerName}
+            </span>
+            {isAIThinking && <span className="chip chip-filled text-[11px] animate-pulse">Thinking...</span>}
+          </div>
+          <div className="flex gap-4 text-center">
+            <div><div className="text-lg font-bold text-gray-900">{messages.filter(m => m.isUser).length}</div><div className="text-[10px] text-gray-400">Turns</div></div>
+            <div><div className="text-lg font-bold text-gray-900">{messages.filter(m => !m.isUser).length}</div><div className="text-[10px] text-gray-400">AI Turns</div></div>
           </div>
         </div>
 
-        <div className="relative w-full h-full max-w-7xl max-h-[850px]">
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[500px] h-[500px] rounded-full border border-slate-200 bg-white/30 backdrop-blur-3xl flex flex-col items-center justify-center text-center">
-             {!isLive && !isConnecting ? (
-               <button onClick={startSession} className="w-48 h-48 bg-slate-900 text-white rounded-[4rem] flex flex-col items-center justify-center gap-4 shadow-2xl hover:bg-indigo-600 transition-all active:scale-95 group">
-                 <i className="fa-solid fa-microphone text-4xl group-hover:scale-110 transition-transform"></i>
-                 <span className="text-[10px] font-black uppercase tracking-[0.3em]">Initialize Arena</span>
-               </button>
-             ) : (
-               <div className="relative flex flex-col items-center">
-                 <div className="w-32 h-32 border-[4px] border-indigo-500/10 border-t-indigo-500 rounded-full animate-spin mb-8"></div>
-                 <h4 className="text-[10px] font-black uppercase tracking-[0.5em] text-slate-400">Capturing Dynamics...</h4>
-               </div>
-             )}
+        {/* Topic badge top-right */}
+        <div className="absolute top-4 right-4 z-50 card-elevated rounded-lg px-4 py-2 max-w-[240px] hidden lg:block">
+          <p className="text-[10px] text-gray-400 mb-0.5">Topic</p>
+          <p className="text-xs font-medium text-gray-700 truncate">{topic.title}</p>
+        </div>
+
+        {/* Arena circle */}
+        <div className="relative w-full h-full max-w-5xl max-h-[700px]">
+          {/* Center */}
+          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[360px] h-[360px] rounded-full border border-gray-200 bg-white/60 backdrop-blur flex items-center justify-center">
+            {!isLive && !isConnecting ? (
+              <div className="flex flex-col items-center gap-4">
+                <button onClick={startSession}
+                  className="w-28 h-28 bg-blue-600 text-white rounded-full flex flex-col items-center justify-center gap-2 shadow-lg hover:bg-blue-700 hover:shadow-xl transition-all active:scale-95 group">
+                  <i className="fa-solid fa-microphone text-2xl group-hover:scale-110 transition-transform" />
+                  <span className="text-xs font-semibold">Start</span>
+                </button>
+                {connectionError && (
+                  <div className="max-w-[300px] p-3 bg-red-50 border border-red-200 rounded-lg">
+                    <p className="text-xs text-red-700">{connectionError}</p>
+                  </div>
+                )}
+              </div>
+            ) : isAIThinking ? (
+              <div className="flex flex-col items-center gap-3">
+                <div className="w-10 h-10 border-2 border-blue-200 border-t-blue-600 rounded-full animate-spin" />
+                <p className="text-sm text-gray-400">AI responding...</p>
+              </div>
+            ) : (
+              <div className="flex flex-col items-center gap-3">
+                <div className="w-10 h-10 border-2 border-gray-200 border-t-blue-600 rounded-full animate-spin" />
+                <p className="text-sm text-gray-400">{isConnecting ? 'Connecting...' : 'Listening...'}</p>
+              </div>
+            )}
           </div>
 
-          {allParticipants.map((p, idx) => {
+          {/* Participants */}
+          {allP.map((p, i) => {
             const isSpeaking = activeSpeaker?.toLowerCase().includes(p.name.split(' ')[0].toLowerCase());
-            const isUser = p.id === 'user';
-            const pulseScale = isUser && isSpeaking ? 1 + userVol * 1.5 : (isSpeaking ? 1.15 : 1);
-            
             return (
-              <div key={p.id} style={getParticipantStyle(idx)} className="absolute transition-all duration-700">
+              <div key={p.id} style={getPos(i)} className="absolute transition-all duration-300">
                 <div className="flex flex-col items-center">
-                  <div className={`relative transition-all duration-500 ${isSpeaking ? 'z-50' : ''}`} style={{ transform: `scale(${pulseScale})` }}>
-                    <div className={`relative w-28 h-28 lg:w-48 lg:h-48 rounded-[4.5rem] p-1.5 bg-white border-2 shadow-2xl transition-all duration-500 overflow-hidden ${isSpeaking ? 'border-indigo-500 ring-[15px] ring-indigo-500/10' : 'border-slate-100'} ${activeSpeaker && !isSpeaking ? 'opacity-30 grayscale blur-[2px]' : 'opacity-100'}`}>
-                      <img src={p.avatar} className="w-full h-full rounded-[4rem] object-cover" alt={p.name} />
-                      {isSpeaking && (
-                        <div className="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-end justify-center gap-1 h-12 w-32 px-4 bg-slate-900/60 backdrop-blur-lg rounded-2xl border border-white/20">
-                          {[1, 2, 3, 4, 5].map(i => <div key={i} className="w-1.5 bg-indigo-400 rounded-full animate-pulse" style={{ height: `${20 + Math.random() * 80}%` }}></div>)}
-                        </div>
-                      )}
+                  <div className={`relative transition-all duration-200 ${isSpeaking ? 'scale-110 z-50' : ''}`}>
+                    {isSpeaking && <div className="absolute -inset-2 rounded-full bg-blue-100 animate-pulse-ring" />}
+                    <div className={`w-16 h-16 lg:w-20 lg:h-20 rounded-full border-2 overflow-hidden transition-all bg-white ${
+                      isSpeaking ? 'border-blue-500 shadow-lg shadow-blue-100' : 'border-gray-200'
+                    } ${activeSpeaker && !isSpeaking ? 'opacity-40 grayscale' : ''}`}>
+                      <img src={p.avatar} className="w-full h-full rounded-full object-cover" alt={p.name} />
                     </div>
                     {isSpeaking && (
-                      <div className="absolute -top-4 left-1/2 -translate-x-1/2 px-3 py-1 bg-indigo-600 rounded-full shadow-lg z-50">
-                         <span className="text-[8px] font-black text-white uppercase tracking-widest whitespace-nowrap">Speaking</span>
+                      <div className="absolute -top-1 left-1/2 -translate-x-1/2 px-2 py-0.5 bg-blue-600 rounded text-[9px] font-semibold text-white whitespace-nowrap">
+                        Speaking
                       </div>
                     )}
                   </div>
-                  <div className={`mt-6 px-6 py-3 rounded-2xl border bg-white/95 backdrop-blur-3xl shadow-xl transition-all ${isSpeaking ? 'border-indigo-400 -translate-y-2' : 'border-slate-50 opacity-60'}`}>
-                    <span className={`text-[13px] font-black uppercase tracking-widest ${isSpeaking ? 'text-indigo-600' : 'text-slate-900'}`}>{p.name}</span>
-                  </div>
+                  <p className={`mt-2 text-xs font-medium ${isSpeaking ? 'text-blue-600' : 'text-gray-500'}`}>{p.name.split(' ')[0]}</p>
                 </div>
               </div>
             );
           })}
         </div>
 
+        {/* Controls */}
         {isLive && (
-          <div className="absolute bottom-10 left-1/2 -translate-x-1/2 flex items-center gap-8 bg-slate-900 border border-white/10 px-12 py-8 rounded-[4rem] shadow-2xl z-[150] animate-fade-in-up">
-            <button onClick={() => setIsMuted(!isMuted)} className={`w-14 h-14 rounded-2xl flex items-center justify-center transition-all ${isMuted ? 'bg-rose-500 text-white shadow-lg' : 'bg-white/10 text-white hover:bg-white/20'}`}>
-              <i className={`fa-solid ${isMuted ? 'fa-microphone-slash' : 'fa-microphone'} text-lg`}></i>
+          <div className="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-3 card-elevated rounded-full px-5 py-3 z-50">
+            <button onClick={() => setIsMuted(!isMuted)}
+              className={`w-10 h-10 rounded-full flex items-center justify-center transition-all ${
+                isMuted ? 'bg-red-100 text-red-600' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+              }`}>
+              <i className={`fa-solid ${isMuted ? 'fa-microphone-slash' : 'fa-microphone'} text-sm`} />
             </button>
-            <button onClick={() => setSidebarOpen(!sidebarOpen)} className={`w-14 h-14 rounded-2xl flex items-center justify-center transition-all ${sidebarOpen ? 'bg-indigo-500 text-white shadow-lg' : 'bg-white/10 text-white hover:bg-white/20'}`}>
-              <i className="fa-solid fa-message-lines text-lg"></i>
+            <button onClick={() => setSidebarOpen(!sidebarOpen)}
+              className={`w-10 h-10 rounded-full flex items-center justify-center transition-all ${
+                sidebarOpen ? 'bg-blue-100 text-blue-600' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+              }`}>
+              <i className="fa-solid fa-comments text-sm" />
             </button>
-            <div className="h-10 w-[1px] bg-white/10 mx-2"></div>
-            <button onClick={handleEnd} className="bg-white text-slate-900 px-12 py-5 rounded-[2rem] text-[10px] font-black uppercase tracking-[0.4em] hover:bg-rose-500 hover:text-white transition-all shadow-xl">End Session</button>
+            <div className="h-6 w-px bg-gray-200" />
+            <button onClick={handleEnd}
+              className="px-5 py-2 bg-red-50 text-red-600 rounded-full text-sm font-semibold hover:bg-red-100 transition-colors">
+              End Discussion
+            </button>
           </div>
         )}
       </div>
 
-      <div className={`fixed inset-y-0 right-0 lg:absolute lg:flex flex-col bg-white border-l border-slate-100 shadow-2xl z-[180] transition-all duration-700 ${sidebarOpen ? 'w-[500px]' : 'w-0 translate-x-full'}`}>
-        <div className="p-10 border-b border-slate-50 flex items-center justify-between min-w-[500px]">
+      {/* Transcript sidebar */}
+      <div className={`fixed inset-y-0 right-0 lg:absolute flex flex-col bg-white border-l border-gray-200 z-[80] transition-all duration-300 ${
+        sidebarOpen ? 'w-[420px]' : 'w-0 translate-x-full'
+      }`}>
+        <div className="p-5 border-b border-gray-100 flex items-center justify-between min-w-[420px]">
           <div>
-            <h3 className="text-[11px] font-black uppercase tracking-[0.4em] text-slate-400 mb-2">Live Transcript Stream</h3>
-            <button onClick={() => setAutoScroll(!autoScroll)} className={`text-[9px] font-black uppercase tracking-widest px-4 py-1.5 rounded-full border transition-all ${autoScroll ? 'bg-indigo-50 border-indigo-200 text-indigo-600' : 'bg-slate-50 border-slate-200 text-slate-400'}`}>
-               Auto-Scroll: {autoScroll ? 'ON' : 'OFF'}
+            <h3 className="text-sm font-semibold text-gray-900">Transcript</h3>
+            <button onClick={() => setAutoScroll(!autoScroll)}
+              className={`text-[11px] px-2 py-0.5 rounded mt-1 ${autoScroll ? 'bg-blue-50 text-blue-600' : 'bg-gray-50 text-gray-400'}`}>
+              Auto-scroll {autoScroll ? 'on' : 'off'}
             </button>
           </div>
-          <button onClick={() => setSidebarOpen(false)} className="w-10 h-10 rounded-xl bg-slate-50 flex items-center justify-center text-slate-400 hover:bg-rose-50 hover:text-rose-500 transition-all"><i className="fa-solid fa-xmark"></i></button>
+          <button onClick={() => setSidebarOpen(false)} className="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center text-gray-400 hover:bg-gray-200">
+            <i className="fa-solid fa-xmark text-sm" />
+          </button>
         </div>
-        
-        <div ref={scrollRef} className="flex-1 overflow-y-auto p-12 space-y-12 custom-scrollbar bg-slate-50/10 min-w-[500px]">
-          {messages.map((m, idx) => {
-            const isSpeakingNow = activeSpeaker?.toLowerCase().includes(m.sender.split(' ')[0].toLowerCase());
-            return (
-              <div key={idx} className={`flex flex-col ${m.isUser ? 'items-end' : 'items-start'} animate-fade-in-up`}>
-                <span className={`text-[10px] font-black uppercase tracking-[0.4em] mb-4 px-3 ${m.isUser ? 'text-indigo-600' : (isSpeakingNow ? 'text-indigo-500 scale-110' : 'text-slate-300')}`}>
-                  {m.sender} {isSpeakingNow && '• SPEAKING'}
-                </span>
-                <div className={`p-10 rounded-[3rem] text-[14px] font-bold leading-relaxed max-w-[90%] shadow-xl border transition-all ${m.isUser ? 'bg-indigo-600 text-white border-indigo-500 rounded-tr-none' : 'bg-white text-slate-800 border-slate-100 rounded-tl-none'}`}>
-                  {m.text}
+
+        <div ref={scrollRef} className="flex-1 overflow-y-auto p-5 space-y-4 min-w-[420px]">
+          {messages.length === 0 && !currentTranscript && !isAIThinking && (
+            <div className="flex flex-col items-center justify-center h-full opacity-50">
+              <i className="fa-regular fa-comments text-2xl text-gray-300 mb-3" />
+              <p className="text-sm text-gray-400">Transcript appears here once you start speaking.</p>
+            </div>
+          )}
+
+          {messages.map((m, i) => (
+            <div key={i} className={`flex flex-col ${m.isUser ? 'items-end' : 'items-start'} animate-fade-up`}>
+              <span className={`text-[11px] font-medium mb-1 ${m.isUser ? 'text-blue-600' : 'text-gray-400'}`}>{m.sender}</span>
+              <div className={`px-4 py-2.5 rounded-2xl text-sm leading-relaxed max-w-[85%] ${
+                m.isUser ? 'bg-blue-600 text-white rounded-br-md' : 'bg-gray-100 text-gray-800 rounded-bl-md'
+              }`}>{m.text}</div>
+            </div>
+          ))}
+
+          {currentTranscript && (
+            <div className="flex flex-col items-end animate-fade-up">
+              <div className="flex items-center gap-1.5 mb-1">
+                <div className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-ping" />
+                <span className="text-[11px] text-blue-500">{user.name}...</span>
+              </div>
+              <div className="px-4 py-2.5 bg-blue-50 border border-blue-100 rounded-2xl rounded-br-md text-sm text-blue-700 italic max-w-[85%]">
+                {currentTranscript}
+              </div>
+            </div>
+          )}
+
+          {isAIThinking && (
+            <div className="flex flex-col items-start">
+              <span className="text-[11px] text-gray-400 mb-1">AI</span>
+              <div className="px-4 py-3 bg-gray-50 rounded-2xl rounded-bl-md">
+                <div className="flex gap-1.5">
+                  {[0, 150, 300].map(d => <div key={d} className="w-2 h-2 rounded-full bg-gray-300 animate-bounce" style={{ animationDelay: `${d}ms` }} />)}
                 </div>
               </div>
-            );
-          })}
-          
-          {(currentInputTranscription || currentOutputTranscription) && (
-            <div className={`flex flex-col ${currentInputTranscription ? 'items-end' : 'items-start'} animate-pulse`}>
-               <div className="flex items-center gap-3 mb-2 px-3">
-                  <div className="w-2 h-2 rounded-full bg-indigo-500 animate-ping"></div>
-                  <span className="text-[10px] font-black uppercase tracking-widest text-indigo-500">{activeSpeaker || 'Speaker'} is speaking...</span>
-               </div>
-               <div className="p-8 bg-white border-2 border-indigo-100 rounded-[2rem] text-[13px] font-medium max-w-[85%] italic shadow-md">
-                 {currentInputTranscription || currentOutputTranscription}
-               </div>
             </div>
           )}
         </div>

@@ -5,7 +5,8 @@ import { GoogleGenAI } from "@google/genai";
  * Extracts all available keys from the environment and localStorage.
  */
 const getApiKeyPool = () => {
-  const envKeys = (process.env.API_KEY || "").split(",").map(k => k.trim()).filter(Boolean);
+  const envRaw = process.env.API_KEY || process.env.GEMINI_API_KEY || "";
+  const envKeys = envRaw.split(",").map(k => k.trim()).filter(Boolean);
   
   let storedKeys: { key: string; isDefault: boolean }[] = [];
   try {
@@ -39,11 +40,15 @@ const getApiKeyPool = () => {
 export const getGeminiClient = () => {
   const pool = getApiKeyPool();
   if (pool.length === 0) {
-    return new GoogleGenAI({ apiKey: process.env.API_KEY || "" });
+    const envKey = process.env.API_KEY || process.env.GEMINI_API_KEY || "";
+    if (!envKey) {
+      throw new Error("No API key configured. Please add a Gemini API key in the API Bridge.");
+    }
+    return new GoogleGenAI({ apiKey: envKey });
   }
 
   // Rotation Strategy:
-  // We prefer the 'default' key 50% of the time if it exists, 
+  // We prefer the 'default' key 50% of the time if it exists,
   // otherwise we rotate through the whole pool.
   const defaultKey = pool.find(p => p.isDefault);
   let selectedKey: string;
@@ -52,6 +57,10 @@ export const getGeminiClient = () => {
     selectedKey = defaultKey.key;
   } else {
     selectedKey = pool[Math.floor(Math.random() * pool.length)].key;
+  }
+
+  if (!selectedKey) {
+    throw new Error("No active API key found. Please configure a key in the API Bridge.");
   }
 
   return new GoogleGenAI({ apiKey: selectedKey });
@@ -101,9 +110,9 @@ export const callWithRetry = async <T>(
 };
 
 export const generateText = async (
-  prompt: string, 
-  systemInstruction?: string, 
-  model: string = 'gemini-3-flash-preview',
+  prompt: string,
+  systemInstruction?: string,
+  model: string = 'gemini-2.5-flash-preview-05-20',
   onRetry?: (delay: number, attempt: number) => void
 ): Promise<string> => {
   return await callWithRetry(async () => {
@@ -124,7 +133,7 @@ export const generateImage = async (prompt: string, aspectRatio: "1:1" | "16:9" 
   return await callWithRetry(async () => {
     const ai = getGeminiClient();
     const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash-image',
+      model: 'gemini-2.0-flash-exp',
       contents: {
         parts: [{ text: prompt }]
       },
@@ -147,7 +156,7 @@ export const generateImage = async (prompt: string, aspectRatio: "1:1" | "16:9" 
 export const initiateVideoGeneration = async (prompt: string, resolution: '720p' | '1080p' = '720p', aspectRatio: '16:9' | '9:16' = '16:9') => {
   const ai = getGeminiClient();
   return await ai.models.generateVideos({
-    model: 'veo-3.1-fast-generate-preview',
+    model: 'veo-2.0-generate-001',
     prompt,
     config: {
       numberOfVideos: 1,

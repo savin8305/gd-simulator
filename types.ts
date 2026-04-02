@@ -10,10 +10,24 @@ export enum GDStage {
   LOBBY = 'LOBBY',
   TOPIC_SELECTION = 'TOPIC_SELECTION',
   DISCUSSION = 'DISCUSSION',
-  FEEDBACK = 'FEEDBACK'
+  FEEDBACK = 'FEEDBACK',
+  SESSION_HISTORY = 'SESSION_HISTORY',
+  MULTIPLAYER_LOBBY = 'MULTIPLAYER_LOBBY',
 }
 
-export type SimulationContext = 'UG_PLACEMENT' | 'MBA_ADMISSION' | 'CORPORATE_HIRE' | 'GOVT_SERVICES';
+export type SimulationContext =
+  | 'UG_PLACEMENT'
+  | 'MBA_ADMISSION'
+  | 'CORPORATE_HIRE'
+  | 'GOVT_SERVICES'
+  | 'CONSULTING_CASE'
+  | 'DEBATE_CLUB'
+  | 'INTERVIEW_PANEL'
+  | 'MEDICAL_ETHICS';
+
+export type DifficultyLevel = 'EASY' | 'MEDIUM' | 'HARD' | 'EXTREME';
+
+export type GameMode = 'GROUP_DISCUSSION' | 'INTERVIEW_PANEL' | 'DEBATE_1V1' | 'RAPID_FIRE';
 
 export interface AITraits {
   aggression: number;
@@ -34,7 +48,7 @@ export interface Participant {
   speaking: boolean;
   gender: 'MALE' | 'FEMALE';
   voiceName: VoiceName;
-  stance?: string; 
+  stance?: string;
   isMuted?: boolean;
   volume?: number;
   traits?: AITraits;
@@ -60,7 +74,7 @@ export interface EvaluationReport {
   weaknesses: string[];
   missedOpportunities: string[];
   sampleResponses: string[];
-  executiveVerdict: string; 
+  executiveVerdict: string;
   panelAudioScript?: string;
 }
 
@@ -71,11 +85,78 @@ export interface GDMessage {
   isUser: boolean;
 }
 
+export type AIProvider = 'gemini' | 'groq' | 'openai';
+export type EngineMode = 'local' | 'cloud';
+export type PlayMode = 'solo' | 'multiplayer';
+
 export interface UserApiKey {
   id: string;
   key: string;
   label: string;
+  provider: AIProvider;
   isActive: boolean;
   isDefault: boolean;
   addedAt: number;
+}
+
+// ── Gaming / XP System ──
+
+export interface PlayerProfile {
+  name: string;
+  avatar: string;
+  level: number;
+  xp: number;
+  xpToNextLevel: number;
+  totalSessions: number;
+  totalWins: number; // score >= 7 avg
+  streak: number;
+  bestScore: number;
+  rank: PlayerRank;
+  achievements: string[]; // achievement IDs
+}
+
+export type PlayerRank =
+  | 'ROOKIE'
+  | 'SPEAKER'
+  | 'DEBATER'
+  | 'ORATOR'
+  | 'CHAMPION'
+  | 'LEGEND';
+
+export interface Achievement {
+  id: string;
+  name: string;
+  description: string;
+  icon: string;
+  rarity: 'COMMON' | 'RARE' | 'EPIC' | 'LEGENDARY';
+  condition: string; // human readable
+}
+
+export interface SessionRecord {
+  id: string;
+  date: number;
+  topic: string;
+  context: SimulationContext;
+  difficulty: DifficultyLevel;
+  mode: GameMode;
+  avgScore: number;
+  scores: EvaluationReport['scores'];
+  xpEarned: number;
+  duration: number; // seconds
+  messageCount: number;
+  verdict: string;
+}
+
+export interface DifficultyConfig {
+  label: string;
+  description: string;
+  icon: string;
+  color: string;
+  glowColor: string;
+  aiTraitMultipliers: {
+    aggression: number;
+    talkativeness: number;
+    formality: number;
+  };
+  xpMultiplier: number;
 }

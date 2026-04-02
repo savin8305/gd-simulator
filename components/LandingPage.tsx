@@ -1,200 +1,159 @@
-
 import React from 'react';
+import { motion } from 'framer-motion';
+import { PlayerProfile } from '../types';
+import { getRankFromXP, getLevelFromXP } from '../constants';
 
 interface LandingPageProps {
   onStart: () => void;
+  onHistory: () => void;
+  profile: PlayerProfile | null;
 }
 
-const LandingPage: React.FC<LandingPageProps> = ({ onStart }) => {
+const fade = { hidden: { opacity: 0, y: 20 }, show: { opacity: 1, y: 0 } };
+
+const LandingPage: React.FC<LandingPageProps> = ({ onStart, onHistory, profile }) => {
+  const rank = profile ? getRankFromXP(profile.xp) : null;
+  const levelInfo = profile ? getLevelFromXP(profile.xp) : null;
+
   return (
-    <div className="bg-white overflow-hidden selection:bg-indigo-600 selection:text-white">
-      {/* Hero Section */}
-      <section className="relative px-8 pt-24 pb-48 max-w-7xl mx-auto flex flex-col items-center text-center">
-        {/* Large Decorative Circles */}
-        <div className="absolute top-0 right-0 -translate-y-1/2 translate-x-1/2 w-[900px] h-[900px] bg-indigo-50/50 rounded-full blur-[150px] pointer-events-none"></div>
-        <div className="absolute bottom-0 left-0 translate-y-1/2 -translate-x-1/2 w-[600px] h-[600px] bg-blue-50/40 rounded-full blur-[120px] pointer-events-none"></div>
-        
-        {/* Floating Abstract Shapes */}
-        <div className="absolute top-40 left-10 w-32 h-32 bg-indigo-600/5 rounded-[3rem] rotate-12 hidden lg:block animate-bounce opacity-50" style={{ animationDuration: '6s' }}></div>
-        <div className="absolute bottom-20 right-20 w-48 h-48 border-[1px] border-indigo-100 rounded-[4rem] -rotate-12 hidden lg:block animate-pulse opacity-40"></div>
-        <div className="absolute top-20 right-[15%] w-12 h-12 bg-slate-900/[0.03] rounded-full hidden lg:block animate-spin" style={{ animationDuration: '10s' }}></div>
+    <div>
+      {/* Hero */}
+      <section className="relative min-h-[88vh] flex items-center justify-center px-6">
+        <div className="absolute inset-0 bg-gradient-to-br from-blue-50 via-white to-purple-50/30" />
 
-        <div className="relative z-10">
-          <div className="inline-flex items-center gap-3 px-5 py-2.5 bg-indigo-50/80 backdrop-blur-md rounded-full border border-indigo-100 mb-10 animate-fade-in-up">
-            <div className="flex -space-x-2">
-               {[1,2,3].map(i => <div key={i} className="w-5 h-5 rounded-full border-2 border-indigo-50 bg-slate-200"></div>)}
-            </div>
-            <span className="text-[10px] font-black text-indigo-700 uppercase tracking-widest">Global Elite Evaluation Index</span>
-          </div>
-          
-          <h1 className="text-6xl md:text-[8.5rem] font-black tracking-tighter text-slate-900 leading-[0.8] mb-12 animate-fade-in-up" style={{ animationDelay: '0.1s' }}>
-            ENGINEERED <br />
-            <span className="text-indigo-600 italic">CONVERSATION.</span>
-          </h1>
-          
-          <p className="text-xl md:text-2xl text-slate-500 max-w-3xl mb-16 mx-auto animate-fade-in-up font-medium leading-relaxed" style={{ animationDelay: '0.2s' }}>
-            The world's first <span className="text-slate-900 font-bold underline decoration-indigo-600/30 underline-offset-8">Neural Arena</span>. Master high-stakes corporate discussions through high-fidelity AI simulations that respond, react, and reject.
-          </p>
-          
-          <div className="flex flex-col sm:flex-row gap-6 justify-center animate-fade-in-up" style={{ animationDelay: '0.3s' }}>
-            <button 
-              onClick={onStart}
-              className="px-14 py-6 bg-indigo-600 text-white rounded-[2rem] font-black uppercase tracking-widest hover:bg-slate-900 transition-all shadow-2xl shadow-indigo-200 text-sm flex items-center justify-center gap-4 group"
-            >
-              Initiate Simulation
-              <i className="fa-solid fa-chevron-right text-[10px] group-hover:translate-x-2 transition-transform"></i>
+        <div className="relative z-10 max-w-3xl mx-auto text-center">
+          {profile && rank && levelInfo && (
+            <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}
+              className="inline-flex items-center gap-3 px-4 py-2 card-elevated rounded-full mb-8">
+              <img src={profile.avatar} className="w-8 h-8 rounded-full" alt="" />
+              <span className="text-sm font-semibold text-gray-900">{profile.name}</span>
+              <span className="chip-filled text-xs">{rank.label} · Lv.{levelInfo.level}</span>
+            </motion.div>
+          )}
+
+          {!profile && (
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}
+              className="inline-flex items-center gap-2 px-4 py-2 bg-blue-50 rounded-full mb-8 border border-blue-100">
+              <span className="w-2 h-2 rounded-full bg-blue-500" />
+              <span className="text-sm font-medium text-blue-700">AI-Powered Practice Platform</span>
+            </motion.div>
+          )}
+
+          <motion.h1 initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }}
+            className="text-5xl sm:text-6xl md:text-7xl font-extrabold tracking-tight leading-[1.05] mb-6 text-gray-900">
+            Practice makes{' '}
+            <span className="text-gradient">perfect.</span>
+          </motion.h1>
+
+          <motion.p initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }}
+            className="text-lg md:text-xl text-gray-500 max-w-xl mx-auto mb-10 leading-relaxed">
+            Sharpen your group discussion skills with AI opponents that listen, argue, and challenge you in real time.
+          </motion.p>
+
+          <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.3 }}
+            className="flex flex-col sm:flex-row gap-3 justify-center">
+            <button onClick={onStart} className="btn-primary px-8 py-3.5 text-sm">
+              Start Practicing
+              <i className="fa-solid fa-arrow-right ml-2 text-xs" />
             </button>
-            <button className="px-14 py-6 bg-white border border-slate-200 text-slate-600 rounded-[2rem] font-black uppercase tracking-widest hover:bg-slate-50 transition-all text-sm">
-              Watch Intelligence Replay
-            </button>
-          </div>
-        </div>
-      </section>
+            {profile && (
+              <button onClick={onHistory} className="btn-secondary px-8 py-3.5 text-sm">
+                <i className="fa-solid fa-clock-rotate-left mr-2 text-xs" />
+                Session History
+              </button>
+            )}
+          </motion.div>
 
-      {/* The Pillars: What, Why, How */}
-      <section className="relative bg-slate-50 py-48 border-y border-slate-100">
-        <div className="max-w-7xl mx-auto px-8 relative z-10">
-          {/* Section 1: WHAT */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-32 items-center mb-48">
-             <div className="relative group">
-                <div className="absolute -top-16 -left-16 w-32 h-32 bg-indigo-100 rounded-full blur-[60px] opacity-40 group-hover:opacity-60 transition-opacity"></div>
-                <h2 className="text-[10px] font-black text-indigo-600 uppercase tracking-[0.5em] mb-6">01. The Concept</h2>
-                <h3 className="text-6xl font-black tracking-tighter text-slate-900 leading-tight mb-8">
-                  <span className="text-indigo-600">WHAT</span> IS ARENAGD?
-                </h3>
-                <p className="text-xl text-slate-500 font-medium leading-relaxed mb-10">
-                  ArenaGD is a <span className="text-slate-900 font-bold">social synthesis engine</span>. We use the Gemini 2.5 Live API to build an auditory bridge between you and four distinct neural personalities. It simulates the chaos of a real placement-style group discussion.
-                </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-                   {[
-                     { l: 'Binaural Audio Link', i: 'fa-headset' },
-                     { l: 'Semantic Latency <200ms', i: 'fa-bolt' },
-                     { l: '100+ Persona Profiles', i: 'fa-brain' },
-                     { l: 'Live Stress Calibration', i: 'fa-gauge-high' }
-                   ].map((item, i) => (
-                     <div key={i} className="flex items-center gap-4 p-4 bg-white rounded-2xl border border-slate-100 shadow-sm">
-                        <div className="w-10 h-10 rounded-xl bg-indigo-50 flex items-center justify-center"><i className={`fa-solid ${item.i} text-indigo-600 text-xs`}></i></div>
-                        <span className="text-[10px] font-black uppercase tracking-widest text-slate-600">{item.l}</span>
-                     </div>
-                   ))}
-                </div>
-             </div>
-             <div className="relative p-12 bg-white rounded-[4rem] shadow-2xl border border-slate-200 overflow-hidden">
-                <div className="absolute inset-0 bg-indigo-600 opacity-[0.03]"></div>
-                {/* SVG Visual Illustration of "What" */}
-                <div className="relative h-[300px] flex items-center justify-center">
-                   <div className="w-48 h-48 bg-indigo-50 rounded-full flex items-center justify-center animate-pulse">
-                      <div className="w-32 h-32 bg-indigo-100 rounded-full flex items-center justify-center">
-                         <i className="fa-solid fa-microchip text-4xl text-indigo-600"></i>
-                      </div>
-                   </div>
-                   {/* Orbiting Points */}
-                   {[0, 90, 180, 270].map(a => (
-                     <div 
-                        key={a}
-                        className="absolute w-12 h-12 bg-white border border-slate-200 rounded-2xl shadow-lg flex items-center justify-center animate-[spin_10s_linear_infinite]"
-                        style={{ transform: `rotate(${a}deg) translate(140px) rotate(-${a}deg)` }}
-                     >
-                        <i className="fa-solid fa-user-ninja text-slate-400 text-sm"></i>
-                     </div>
-                   ))}
-                </div>
-             </div>
-          </div>
-
-          {/* Section 2: WHY */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-32 items-center">
-             <div className="order-2 lg:order-1 relative p-12 bg-slate-900 rounded-[4rem] shadow-2xl overflow-hidden min-h-[450px] flex flex-col justify-center">
-                <div className="absolute top-0 left-0 w-full h-full bg-[radial-gradient(circle_at_top_left,rgba(79,70,229,0.3),transparent_70%)]"></div>
-                <div className="relative z-10 space-y-10">
-                   <div className="flex items-center gap-4">
-                      <div className="w-12 h-12 rounded-full bg-indigo-500 animate-pulse"></div>
-                      <div className="h-1 w-32 bg-slate-800 rounded-full overflow-hidden">
-                         <div className="h-full bg-indigo-500 w-[70%]"></div>
-                      </div>
-                   </div>
-                   <div className="space-y-4">
-                      <div className="p-6 bg-slate-800/50 border border-slate-700 rounded-3xl backdrop-blur-md">
-                         <p className="text-white font-bold text-lg mb-2 italic">"Candidate shows 85% confidence under inter-AI pressure."</p>
-                         <div className="text-[10px] font-black text-indigo-400 uppercase tracking-widest">Real-time Inference</div>
-                      </div>
-                      <div className="p-6 bg-slate-800/50 border border-slate-700 rounded-3xl opacity-50">
-                         <div className="h-4 w-48 bg-slate-700 rounded-full"></div>
-                      </div>
-                   </div>
-                </div>
-             </div>
-             <div className="order-1 lg:order-2">
-                <h2 className="text-[10px] font-black text-indigo-600 uppercase tracking-[0.5em] mb-6">02. The Advantage</h2>
-                <h3 className="text-6xl font-black tracking-tighter text-slate-900 leading-tight mb-8">
-                  <span className="text-indigo-600">WHY</span> ARENAGD?
-                </h3>
-                <p className="text-xl text-slate-500 font-medium leading-relaxed mb-10">
-                  Social intelligence is the modern currency. In an era of AI, the ability to <span className="text-slate-900 font-bold">persuade, pivot, and perform</span> in a human group setting is rare. We build the pressure, so you build the skill.
-                </p>
-                <div className="flex gap-4">
-                   <div className="p-8 bg-indigo-600 rounded-[2.5rem] text-white shadow-xl shadow-indigo-200">
-                      <div className="text-4xl font-black tracking-tighter mb-2">92%</div>
-                      <div className="text-[10px] font-black uppercase tracking-widest opacity-60">Success Delta</div>
-                   </div>
-                   <div className="p-8 bg-white border border-slate-200 rounded-[2.5rem] text-slate-900 shadow-sm">
-                      <div className="text-4xl font-black tracking-tighter mb-2">100+</div>
-                      <div className="text-[10px] font-black uppercase tracking-widest text-slate-400">Behavioral Metrics</div>
-                   </div>
-                </div>
-             </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Shapes & Feature Illustration Grid */}
-      <section className="py-48 max-w-7xl mx-auto px-8 relative">
-         <div className="absolute top-0 right-0 w-[400px] h-[400px] bg-indigo-50 rounded-full blur-[100px] opacity-30"></div>
-         
-         <div className="text-center mb-32 relative z-10">
-            <h2 className="text-[10px] font-black uppercase tracking-[0.5em] text-indigo-600 mb-6">The Platform Matrix</h2>
-            <h3 className="text-7xl font-black text-slate-900 tracking-tighter italic">REDEFINING PREP.</h3>
-         </div>
-
-         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-12 relative z-10">
+          {/* Stats */}
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.5 }}
+            className="flex justify-center gap-12 mt-16">
             {[
-              { title: 'Neural Radar', desc: 'Visualize your performance on a 5-axis intelligence radar with micro-precision.', icon: 'fa-compass', shape: 'rounded-tl-[5rem]' },
-              { title: 'Social HUD', desc: 'Track social pressure, participant volume, and floor control in real-time.', icon: 'fa-layer-group', shape: '' },
-              { title: 'Voice Signature', desc: 'Advanced audio analysis for tone, pitch variability, and articulation levels.', icon: 'fa-waveform-lines', shape: 'rounded-tr-[5rem]' },
-              { title: 'Conflict Matrix', desc: 'AI participants are hard-coded with biases to trigger debate and conflict.', icon: 'fa-bolt-lightning', shape: 'rounded-bl-[5rem]' },
-              { title: 'Strategic Replay', desc: 'Review transcripts with AI-suggested ideal responses for every pivot.', icon: 'fa-arrow-rotate-left', shape: '' },
-              { title: 'Global Benchmarks', desc: 'Rank against world-class candidates from Ivy League and top-tier corporations.', icon: 'fa-earth-americas', shape: 'rounded-br-[5rem]' },
-            ].map((f, i) => (
-              <div key={i} className={`group p-12 bg-white border border-slate-100 hover:border-indigo-600 hover:shadow-2xl hover:shadow-indigo-600/5 transition-all duration-500 ${f.shape}`}>
-                 <div className="w-16 h-16 bg-slate-50 rounded-2xl flex items-center justify-center mb-10 group-hover:bg-indigo-600 transition-all duration-500">
-                    <i className={`fa-solid ${f.icon} text-xl text-slate-400 group-hover:text-white transition-colors`}></i>
-                 </div>
-                 <h4 className="text-2xl font-black text-slate-900 mb-6 tracking-tight">{f.title}</h4>
-                 <p className="text-slate-500 text-md leading-relaxed font-medium">{f.desc}</p>
+              { n: '4', l: 'AI Personas' },
+              { n: '5', l: 'Score Axes' },
+              { n: '10+', l: 'Topics' },
+              { n: '4', l: 'Difficulty Levels' },
+            ].map((s, i) => (
+              <div key={i} className="text-center">
+                <div className="text-2xl font-bold text-gray-900">{s.n}</div>
+                <div className="text-xs font-medium text-gray-400 mt-1">{s.l}</div>
               </div>
             ))}
-         </div>
+          </motion.div>
+        </div>
       </section>
 
-      {/* CTA: Join the Elite */}
-      <section className="bg-slate-900 py-48 relative overflow-hidden">
-        <div className="absolute inset-0 opacity-20 bg-[url('https://www.transparenttextures.com/patterns/cubes.png')]"></div>
-        <div className="absolute top-0 left-0 w-full h-full bg-[radial-gradient(circle_at_bottom_right,rgba(79,70,229,0.2),transparent_60%)]"></div>
-        
-        <div className="max-w-4xl mx-auto px-8 text-center relative z-10">
-          <h2 className="text-5xl md:text-8xl font-black text-white tracking-tighter leading-[0.8] mb-12 italic">
-            READY TO FACE <br />
-            <span className="text-indigo-500">THE ARENA?</span>
-          </h2>
-          <button 
-            onClick={onStart}
-            className="px-16 py-8 bg-indigo-600 text-white rounded-[2rem] font-black uppercase tracking-widest hover:bg-white hover:text-indigo-600 transition-all shadow-2xl shadow-indigo-900/40 text-lg flex items-center justify-center gap-4 mx-auto group"
-          >
-            Create My Simulation Identity
-            <i className="fa-solid fa-arrow-right group-hover:translate-x-2 transition-transform"></i>
-          </button>
-          <p className="mt-12 text-[10px] font-black text-slate-500 uppercase tracking-[0.4em]">Zero setup required. Neural bridge links in 1.2s.</p>
+      {/* Features */}
+      <section className="py-24 px-6 bg-white border-t border-gray-100">
+        <div className="max-w-5xl mx-auto">
+          <div className="text-center mb-16">
+            <p className="text-sm font-semibold text-blue-600 mb-2">Features</p>
+            <h2 className="text-3xl font-bold text-gray-900">Everything you need to excel.</h2>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            {[
+              { icon: 'fa-microphone', title: 'Voice Discussions', desc: 'Real-time voice interaction with AI participants using speech recognition and synthesis.', color: 'text-blue-600 bg-blue-50' },
+              { icon: 'fa-users', title: 'Smart AI Personas', desc: 'Four distinct AI personalities — analytical, aggressive, empathetic, and pragmatic.', color: 'text-purple-600 bg-purple-50' },
+              { icon: 'fa-chart-pie', title: 'Detailed Analytics', desc: 'Five-axis scoring with sentiment analysis and actionable improvement suggestions.', color: 'text-green-600 bg-green-50' },
+              { icon: 'fa-sliders', title: 'Adjustable Difficulty', desc: 'From gentle practice to intense debate — AI adapts to your chosen challenge level.', color: 'text-orange-600 bg-orange-50' },
+              { icon: 'fa-ranking-star', title: 'Progress Tracking', desc: 'Earn XP, level up, unlock achievements, and track your improvement over time.', color: 'text-yellow-600 bg-yellow-50' },
+              { icon: 'fa-brain', title: 'Local AI Engine', desc: 'Runs entirely in your browser — no API keys required. Works offline after first load.', color: 'text-red-600 bg-red-50' },
+            ].map((f, i) => (
+              <motion.div key={i}
+                initial={{ opacity: 0, y: 15 }} whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true }} transition={{ delay: i * 0.06 }}
+                className="card p-6 hover:shadow-md">
+                <div className={`w-10 h-10 rounded-lg ${f.color} flex items-center justify-center mb-4`}>
+                  <i className={`fa-solid ${f.icon} text-sm`} />
+                </div>
+                <h3 className="text-sm font-semibold text-gray-900 mb-1.5">{f.title}</h3>
+                <p className="text-sm text-gray-500 leading-relaxed">{f.desc}</p>
+              </motion.div>
+            ))}
+          </div>
         </div>
+      </section>
+
+      {/* How it works */}
+      <section className="py-24 px-6 bg-gray-50">
+        <div className="max-w-4xl mx-auto">
+          <div className="text-center mb-16">
+            <p className="text-sm font-semibold text-blue-600 mb-2">How it works</p>
+            <h2 className="text-3xl font-bold text-gray-900">Three simple steps.</h2>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+            {[
+              { step: '1', title: 'Set Up', desc: 'Enter your name, choose difficulty, and customize AI opponent traits.', icon: 'fa-user-pen' },
+              { step: '2', title: 'Discuss', desc: 'Pick a topic and start speaking. AI opponents will respond in real time.', icon: 'fa-comments' },
+              { step: '3', title: 'Improve', desc: 'Get a detailed performance report with scores, feedback, and tips.', icon: 'fa-chart-line' },
+            ].map((s, i) => (
+              <motion.div key={i}
+                initial={{ opacity: 0, y: 15 }} whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true }} transition={{ delay: i * 0.1 }}
+                className="text-center">
+                <div className="w-12 h-12 rounded-full bg-blue-600 text-white flex items-center justify-center mx-auto mb-4 text-lg font-bold">
+                  {s.step}
+                </div>
+                <h3 className="text-base font-semibold text-gray-900 mb-2">{s.title}</h3>
+                <p className="text-sm text-gray-500 leading-relaxed">{s.desc}</p>
+              </motion.div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* CTA */}
+      <section className="py-20 px-6 bg-blue-600">
+        <motion.div initial={{ opacity: 0, y: 15 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }}
+          className="max-w-2xl mx-auto text-center">
+          <h2 className="text-3xl font-bold text-white mb-4">Ready to start?</h2>
+          <p className="text-blue-100 mb-8">No sign-up required. Jump straight into your first practice session.</p>
+          <button onClick={onStart} className="px-8 py-3.5 bg-white text-blue-600 rounded-lg font-semibold text-sm hover:bg-blue-50 transition-colors shadow-sm">
+            Get Started Free
+            <i className="fa-solid fa-arrow-right ml-2 text-xs" />
+          </button>
+        </motion.div>
       </section>
     </div>
   );

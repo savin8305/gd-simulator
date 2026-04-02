@@ -1,186 +1,250 @@
-
 import React, { useState } from 'react';
-import { AI_PARTICIPANTS } from '../constants';
-import { AITraits, SimulationContext, Participant, VoiceName } from '../types';
+import { motion, AnimatePresence } from 'framer-motion';
+import { AI_PARTICIPANTS, DIFFICULTY_CONFIGS, CONTEXT_INFO } from '../constants';
+import { AITraits, SimulationContext, Participant, VoiceName, DifficultyLevel, GameMode } from '../types';
+import { getBestProvider } from '../services/aiService';
+import { isModelReady, getModelStatus, getModelProgress } from '../services/localLLM';
 
 interface LobbyProps {
-  onStart: (name: string, aiStances: Record<string, string>, aiTraits: Record<string, AITraits>, context: SimulationContext, updatedAIs: Participant[]) => void;
+  onStart: (name: string, aiStances: Record<string, string>, aiTraits: Record<string, AITraits>, context: SimulationContext, updatedAIs: Participant[], difficulty: DifficultyLevel, mode: GameMode) => void;
+  onMultiplayer?: () => void;
+  modelLoaded: boolean;
 }
 
-const Lobby: React.FC<LobbyProps> = ({ onStart }) => {
+const Lobby: React.FC<LobbyProps> = ({ onStart, onMultiplayer, modelLoaded }) => {
   const [name, setName] = useState('');
   const [context, setContext] = useState<SimulationContext>('UG_PLACEMENT');
+  const [difficulty, setDifficulty] = useState<DifficultyLevel>('MEDIUM');
   const [currentAIs, setCurrentAIs] = useState<Participant[]>(AI_PARTICIPANTS);
-  
-  const [stances, setStances] = useState<Record<string, string>>(
-    Object.fromEntries(AI_PARTICIPANTS.map(p => [p.id, '']))
-  );
+  const [expandedAI, setExpandedAI] = useState<string | null>(null);
 
-  const [traits, setTraits] = useState<Record<string, AITraits>>(
-    Object.fromEntries(AI_PARTICIPANTS.map(p => [p.id, {
-      aggression: p.id === 'ai-2' ? 85 : p.id === 'ai-1' ? 30 : 50,
-      talkativeness: 60,
-      logicVsEmotion: p.id === 'ai-1' ? 10 : p.id === 'ai-3' ? 80 : 50,
-      formality: 70
-    }]))
-  );
+  const [stances, setStances] = useState<Record<string, string>>(Object.fromEntries(AI_PARTICIPANTS.map(p => [p.id, ''])));
+  const [traits, setTraits] = useState<Record<string, AITraits>>(Object.fromEntries(AI_PARTICIPANTS.map(p => [p.id, {
+    aggression: p.id === 'ai-2' ? 85 : p.id === 'ai-1' ? 30 : 50,
+    talkativeness: 60,
+    logicVsEmotion: p.id === 'ai-1' ? 10 : p.id === 'ai-3' ? 80 : 50,
+    formality: 70
+  }])));
 
-  const voiceOptions: { name: VoiceName; gender: string }[] = [
-    { name: 'Puck', gender: 'Male' },
-    { name: 'Charon', gender: 'Male' },
-    { name: 'Fenrir', gender: 'Male' },
-    { name: 'Kore', gender: 'Female' },
-    { name: 'Zephyr', gender: 'Neutral' },
+  const voiceOptions: { name: VoiceName; label: string }[] = [
+    { name: 'Puck', label: 'Puck' }, { name: 'Charon', label: 'Charon' },
+    { name: 'Fenrir', label: 'Fenrir' }, { name: 'Kore', label: 'Kore' }, { name: 'Zephyr', label: 'Zephyr' },
   ];
 
-  const contexts: { id: SimulationContext; label: string; icon: string; desc: string }[] = [
-    { id: 'UG_PLACEMENT', label: 'UG Placement', icon: 'fa-graduation-cap', desc: 'Entry-level roles.' },
-    { id: 'MBA_ADMISSION', label: 'MBA Admission', icon: 'fa-building-columns', desc: 'Leadership focus.' },
-    { id: 'CORPORATE_HIRE', label: 'Corporate Hire', icon: 'fa-briefcase', desc: 'Professional hire.' },
-    { id: 'GOVT_SERVICES', label: 'Govt Services', icon: 'fa-landmark', desc: 'Policy & Ethics.' },
+  const contexts = Object.entries(CONTEXT_INFO).slice(0, 6).map(([id, info]) => ({ id: id as SimulationContext, ...info }));
+  const difficulties = Object.entries(DIFFICULTY_CONFIGS) as [DifficultyLevel, typeof DIFFICULTY_CONFIGS[DifficultyLevel]][];
+
+  const traitDefs: { key: keyof AITraits; label: string; low: string; high: string }[] = [
+    { key: 'aggression', label: 'Aggression', low: 'Calm', high: 'Intense' },
+    { key: 'talkativeness', label: 'Talkativeness', low: 'Quiet', high: 'Dominant' },
+    { key: 'logicVsEmotion', label: 'Logic vs Emotion', low: 'Logic', high: 'Emotion' },
+    { key: 'formality', label: 'Formality', low: 'Casual', high: 'Formal' },
   ];
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (name.trim()) onStart(name, stances, traits, context, currentAIs);
+    if (name.trim()) onStart(name, stances, traits, context, currentAIs, difficulty, 'GROUP_DISCUSSION');
   };
 
-  const handleTraitChange = (id: string, trait: keyof AITraits, value: number) => {
-    const clampedValue = isNaN(value) ? 0 : Math.max(0, Math.min(100, value));
-    setTraits(prev => ({ ...prev, [id]: { ...prev[id], [trait]: clampedValue } }));
-  };
-
-  const handleVoiceChange = (id: string, voice: VoiceName) => {
-    setCurrentAIs(prev => prev.map(p => p.id === id ? { ...p, voiceName: voice } : p));
-  };
-
-  const getTraitColor = (val: number) => {
-    if (val > 75) return 'bg-rose-500';
-    if (val > 40) return 'bg-indigo-600';
-    return 'bg-emerald-500';
-  };
+  const cloudProvider = getBestProvider();
+  const aiReady = !!cloudProvider || modelLoaded;
+  const aiLabel = cloudProvider ? `${cloudProvider.toUpperCase()} API` : modelLoaded ? 'Local AI (Browser)' : 'Loading AI...';
+  const modelProgress = getModelProgress();
 
   return (
-    <div className="p-8 max-w-7xl mx-auto animate-fade-in pb-32">
-      <div className="mb-16 relative">
-        <div className="absolute -top-10 -left-10 w-48 h-48 bg-indigo-50 rounded-full blur-[100px] opacity-60"></div>
-        <h1 className="text-7xl font-black tracking-tighter text-slate-900 leading-[0.85] mb-6 relative z-10 uppercase">
-          CALIBRATE THE <br /><span className="text-indigo-600 italic">PERSONALITY MATRIX.</span>
-        </h1>
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="max-w-5xl mx-auto px-6 py-10 pb-24">
+      <div className="mb-8">
+        <p className="text-sm font-medium text-blue-600 mb-1">Step 1 of 3</p>
+        <h1 className="text-2xl font-bold text-gray-900 mb-1">Set up your session</h1>
+        <p className="text-sm text-gray-500">Configure your profile, context, and difficulty level.</p>
       </div>
 
-      <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-start">
-        <div className="lg:col-span-4 space-y-8 sticky top-24">
-          <div className="bg-white rounded-[3rem] border border-slate-200 p-10 shadow-xl shadow-slate-200/50">
-            <h3 className="text-[10px] font-black uppercase tracking-[0.4em] text-slate-400 mb-10">01. Identity Uplink</h3>
-            <div className="space-y-10">
-              <div className="group">
-                <label className="block text-[10px] font-black uppercase text-slate-400 mb-3 tracking-widest transition-colors group-focus-within:text-indigo-600">Candidate Codename</label>
-                <input
-                  autoFocus
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. ALPHA_CANDIDATE"
-                  className="w-full px-6 py-5 bg-slate-50 border border-slate-100 rounded-[1.5rem] focus:border-indigo-600 focus:bg-white outline-none font-bold text-lg"
-                  required
-                />
-              </div>
-              <div>
-                <label className="block text-[10px] font-black uppercase text-slate-400 mb-4 tracking-widest">Target Environment</label>
-                <div className="grid grid-cols-1 gap-4">
-                  {contexts.map((ctx) => (
-                    <button
-                      key={ctx.id}
-                      type="button"
-                      onClick={() => setContext(ctx.id)}
-                      className={`flex items-center gap-5 px-6 py-5 rounded-[1.5rem] border-2 transition-all text-left group ${
-                        context === ctx.id 
-                          ? 'bg-indigo-600 border-indigo-600 text-white' 
-                          : 'bg-white border-slate-100 text-slate-600 hover:border-indigo-200'
-                      }`}
-                    >
-                      <i className={`fa-solid ${ctx.icon} ${context === ctx.id ? 'text-white' : 'text-slate-400'}`}></i>
-                      <div className="relative z-10">
-                        <p className="text-[11px] font-black uppercase tracking-widest leading-none mb-1">{ctx.label}</p>
-                        <p className={`text-[9px] font-bold ${context === ctx.id ? 'text-indigo-100' : 'text-slate-400'}`}>{ctx.desc}</p>
-                      </div>
-                    </button>
-                  ))}
+      {/* AI Engine Status Card */}
+      <div className="card p-4 mb-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${aiReady ? 'bg-green-50' : 'bg-yellow-50'}`}>
+            <i className={`fa-solid ${cloudProvider ? 'fa-cloud' : modelLoaded ? 'fa-microchip' : 'fa-spinner fa-spin'} text-sm ${aiReady ? 'text-green-600' : 'text-yellow-600'}`} />
+          </div>
+          <div>
+            <p className="text-sm font-semibold text-gray-900">AI Engine: {aiLabel}</p>
+            <p className="text-xs text-gray-400">
+              {cloudProvider ? 'Fast cloud responses (<1s). Free tier.' :
+               modelLoaded ? 'Running in your browser. No API key needed.' :
+               `Downloading local model... ${modelProgress}%`}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          {!cloudProvider && !modelLoaded && (
+            <div className="w-32 h-1.5 bg-gray-100 rounded-full overflow-hidden">
+              <div className="h-full bg-blue-500 rounded-full transition-all" style={{ width: `${modelProgress}%` }} />
+            </div>
+          )}
+          {!cloudProvider && (
+            <a href="#" onClick={e => { e.preventDefault(); /* navigate to API keys via parent */ }}
+              className="text-xs text-blue-600 font-medium hover:underline whitespace-nowrap">
+              Add Groq key (free, faster)
+            </a>
+          )}
+        </div>
+      </div>
+
+      {/* Play Mode Toggle */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-8">
+        <div className="card p-4 border-blue-200 bg-blue-50/50 flex items-center gap-3">
+          <div className="w-10 h-10 rounded-lg bg-blue-100 flex items-center justify-center">
+            <i className="fa-solid fa-user text-blue-600 text-sm" />
+          </div>
+          <div className="flex-1">
+            <p className="text-sm font-semibold text-gray-900">Solo Practice</p>
+            <p className="text-xs text-gray-500">You + 4 AI opponents</p>
+          </div>
+          <span className="chip chip-filled text-[10px]">Active</span>
+        </div>
+        <button onClick={onMultiplayer} disabled={!name.trim()}
+          className="card p-4 text-left flex items-center gap-3 hover:border-purple-200 hover:bg-purple-50/30 transition-all disabled:opacity-40 disabled:cursor-not-allowed">
+          <div className="w-10 h-10 rounded-lg bg-purple-50 flex items-center justify-center">
+            <i className="fa-solid fa-users text-purple-600 text-sm" />
+          </div>
+          <div className="flex-1">
+            <p className="text-sm font-semibold text-gray-900">Team / Multiplayer</p>
+            <p className="text-xs text-gray-500">Create or join a room with real players</p>
+          </div>
+          <i className="fa-solid fa-arrow-right text-xs text-gray-300" />
+        </button>
+      </div>
+
+      <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+        {/* Left column */}
+        <div className="lg:col-span-5 space-y-6">
+          {/* Name */}
+          <div className="card p-6">
+            <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-4">Your Profile</h3>
+            <label className="block text-sm font-medium text-gray-700 mb-1.5">Display Name</label>
+            <input autoFocus type="text" value={name} onChange={e => setName(e.target.value)}
+              placeholder="Enter your name" className="input-field" required />
+            {name && (
+              <div className="flex items-center gap-3 mt-4 p-3 bg-gray-50 rounded-lg">
+                <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${name}`} className="w-10 h-10 rounded-full" alt="" />
+                <div>
+                  <p className="text-sm font-semibold text-gray-900">{name}</p>
+                  <p className="text-xs text-gray-400">Candidate</p>
                 </div>
               </div>
+            )}
+          </div>
+
+          {/* Context */}
+          <div className="card p-6">
+            <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-4">Simulation Context</h3>
+            <div className="grid grid-cols-2 gap-2">
+              {contexts.map(ctx => (
+                <button key={ctx.id} type="button" onClick={() => setContext(ctx.id)}
+                  className={`flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-left text-sm transition-all border ${
+                    context === ctx.id ? 'bg-blue-50 border-blue-200 text-blue-700' : 'border-gray-100 text-gray-600 hover:bg-gray-50'
+                  }`}>
+                  <i className={`fa-solid ${ctx.icon} text-xs ${context === ctx.id ? 'text-blue-500' : 'text-gray-400'}`} />
+                  <span className="font-medium truncate">{ctx.label}</span>
+                </button>
+              ))}
             </div>
           </div>
 
-          <button
-            type="submit"
-            className="w-full bg-slate-900 text-white font-black uppercase tracking-[0.5em] py-10 rounded-[3rem] shadow-2xl hover:bg-indigo-600 transition-all flex flex-col items-center justify-center gap-4 group active:scale-95"
-          >
-            <span className="text-xs">Establish Bridge</span>
-            <i className="fa-solid fa-bolt-lightning text-xl animate-pulse"></i>
+          {/* Difficulty */}
+          <div className="card p-6">
+            <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-4">Difficulty</h3>
+            <div className="space-y-2">
+              {difficulties.map(([key, config]) => (
+                <button key={key} type="button" onClick={() => setDifficulty(key)}
+                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-left transition-all border ${
+                    difficulty === key ? 'bg-blue-50 border-blue-200' : 'border-gray-100 hover:bg-gray-50'
+                  }`}>
+                  <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${difficulty === key ? 'bg-blue-100' : 'bg-gray-100'}`}>
+                    <i className={`fa-solid ${config.icon} text-xs ${difficulty === key ? 'text-blue-600' : 'text-gray-400'}`} />
+                  </div>
+                  <div className="flex-1">
+                    <p className={`text-sm font-medium ${difficulty === key ? 'text-blue-700' : 'text-gray-700'}`}>{config.label}</p>
+                    <p className="text-xs text-gray-400">{config.description}</p>
+                  </div>
+                  <span className="text-xs font-medium text-gray-400">{config.xpMultiplier}x XP</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <button type="submit" disabled={!name.trim()} className="w-full btn-primary py-3.5 text-sm disabled:opacity-40 disabled:cursor-not-allowed">
+            Continue to Topics <i className="fa-solid fa-arrow-right ml-2 text-xs" />
           </button>
         </div>
 
-        <div className="lg:col-span-8 space-y-8">
-          <div className="bg-white rounded-[3.5rem] border border-slate-200 p-12 shadow-sm">
-            <h3 className="text-[10px] font-black uppercase tracking-[0.4em] text-slate-400 mb-12">02. Persona Calibration Matrix</h3>
+        {/* Right column — AI personas */}
+        <div className="lg:col-span-7">
+          <div className="card p-6">
+            <div className="flex items-center justify-between mb-5">
+              <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider">AI Participants</h3>
+              <span className="text-xs text-gray-400">{currentAIs.length} active</span>
+            </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-10">
+            <div className="space-y-3">
               {currentAIs.map(p => {
-                const currentTraits = traits[p.id];
+                const isExpanded = expandedAI === p.id;
                 return (
-                  <div key={p.id} className="p-10 bg-slate-50/40 border border-slate-100 rounded-[3rem] group hover:border-indigo-600/30 hover:bg-white transition-all">
-                    <div className="flex items-center justify-between mb-8">
-                      <div className="flex items-center gap-4">
-                        <img src={p.avatar} className="w-14 h-14 rounded-2xl" alt="" />
-                        <div>
-                          <h4 className="text-md font-black text-slate-900 uppercase tracking-tight">{p.name}</h4>
-                          <span className="text-[8px] font-black text-indigo-500 uppercase bg-indigo-50 px-2 py-0.5 rounded">{p.role}</span>
-                        </div>
+                  <div key={p.id} className="border border-gray-100 rounded-lg overflow-hidden hover:border-gray-200 transition-colors">
+                    <button type="button" onClick={() => setExpandedAI(isExpanded ? null : p.id)}
+                      className="w-full flex items-center gap-3 p-3.5 text-left">
+                      <img src={p.avatar} className="w-10 h-10 rounded-lg bg-gray-100" alt="" />
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-semibold text-gray-900">{p.name}</p>
+                        <p className="text-xs text-gray-400 truncate">{p.role}</p>
                       </div>
-                    </div>
-
-                    <div className="space-y-6">
-                      <div className="group/voice">
-                        <label className="block text-[10px] font-black uppercase text-slate-400 mb-3 tracking-widest">Neural Voice Output</label>
-                        <select 
-                          value={p.voiceName}
-                          onChange={(e) => handleVoiceChange(p.id, e.target.value as VoiceName)}
-                          className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl text-xs font-bold outline-none focus:border-indigo-600"
-                        >
-                          {voiceOptions.map(v => (
-                            <option key={v.name} value={v.name}>{v.name} ({v.gender})</option>
-                          ))}
-                        </select>
-                      </div>
-
-                      {[
-                        { key: 'aggression' as keyof AITraits, label: 'Aggression Vector', icon: 'fa-fire' },
-                        { key: 'talkativeness' as keyof AITraits, label: 'Talkative Ratio', icon: 'fa-comments' },
-                        { key: 'logicVsEmotion' as keyof AITraits, label: 'Logic Entropy', icon: 'fa-brain' },
-                        { key: 'formality' as keyof AITraits, label: 'Corporate Rigor', icon: 'fa-tie' },
-                      ].map(trait => (
-                        <div key={trait.key} className="group/trait">
-                          <div className="flex justify-between items-center mb-2">
-                            <span className="text-[9px] font-black uppercase text-slate-400 tracking-widest">{trait.label}</span>
-                            <span className="text-[10px] font-mono font-bold">{traits[p.id][trait.key]}%</span>
+                      <div className="flex gap-1">
+                        {traitDefs.map(t => (
+                          <div key={t.key} className="w-8 h-1.5 rounded-full bg-gray-100 overflow-hidden">
+                            <div className="h-full bg-blue-400 rounded-full" style={{ width: `${traits[p.id][t.key]}%` }} />
                           </div>
-                          <input 
-                            type="range" min="0" max="100" 
-                            value={traits[p.id][trait.key]}
-                            onChange={(e) => handleTraitChange(p.id, trait.key, parseInt(e.target.value))}
-                            className="w-full h-1.5 bg-slate-200 rounded-full appearance-none cursor-pointer accent-indigo-600"
-                          />
-                        </div>
-                      ))}
+                        ))}
+                      </div>
+                      <i className={`fa-solid fa-chevron-down text-xs text-gray-300 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
+                    </button>
 
-                      <textarea 
-                        placeholder="Inject logic core instructions..."
-                        className="w-full bg-white border border-slate-100 rounded-2xl p-4 text-xs h-24 resize-none focus:border-indigo-600 outline-none"
-                        value={stances[p.id]}
-                        onChange={(e) => setStances(prev => ({...prev, [p.id]: e.target.value}))}
-                      />
-                    </div>
+                    <AnimatePresence>
+                      {isExpanded && (
+                        <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.2 }} className="overflow-hidden">
+                          <div className="px-4 pb-4 pt-1 space-y-4 border-t border-gray-50">
+                            <p className="text-xs text-gray-500">{p.description}</p>
+                            <div>
+                              <label className="text-xs font-medium text-gray-500 mb-1 block">Voice</label>
+                              <select value={p.voiceName} onChange={e => setCurrentAIs(prev => prev.map(x => x.id === p.id ? { ...x, voiceName: e.target.value as VoiceName } : x))}
+                                className="input-field text-sm py-2">
+                                {voiceOptions.map(v => <option key={v.name} value={v.name}>{v.label}</option>)}
+                              </select>
+                            </div>
+                            {traitDefs.map(t => (
+                              <div key={t.key}>
+                                <div className="flex justify-between mb-1">
+                                  <span className="text-xs text-gray-500">{t.label}</span>
+                                  <span className="text-xs font-semibold text-blue-600">{traits[p.id][t.key]}%</span>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  <span className="text-[10px] text-gray-400 w-10">{t.low}</span>
+                                  <input type="range" min="0" max="100" value={traits[p.id][t.key]}
+                                    onChange={e => setTraits(prev => ({ ...prev, [p.id]: { ...prev[p.id], [t.key]: parseInt(e.target.value) } }))}
+                                    className="flex-1" />
+                                  <span className="text-[10px] text-gray-400 w-12 text-right">{t.high}</span>
+                                </div>
+                              </div>
+                            ))}
+                            <div>
+                              <label className="text-xs font-medium text-gray-500 mb-1 block">Custom instructions</label>
+                              <textarea placeholder="e.g. Always disagree with the candidate..."
+                                className="input-field text-sm h-16 resize-none" value={stances[p.id]}
+                                onChange={e => setStances(prev => ({ ...prev, [p.id]: e.target.value }))} />
+                            </div>
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </div>
                 );
               })}
@@ -188,7 +252,7 @@ const Lobby: React.FC<LobbyProps> = ({ onStart }) => {
           </div>
         </div>
       </form>
-    </div>
+    </motion.div>
   );
 };
 

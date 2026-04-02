@@ -9,9 +9,9 @@
     "lint": "tsc --noEmit"
   },
   "dependencies": {
-    "@arenagd/shared": "*",
-    "@arenagd/db": "*",
-    "@arenagd/ai-engine": "*",
+    "@arenagd/shared": "workspace:*",
+    "@arenagd/db": "workspace:*",
+    "@arenagd/ai-engine": "workspace:*",
     "express": "^4.21.0",
     "socket.io": "^4.8.0",
     "cors": "^2.8.5",
