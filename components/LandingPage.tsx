@@ -1,3 +1,5 @@
+'use client';
+
 import React from 'react';
 import { motion } from 'framer-motion';
 import { PlayerProfile } from '../types';
@@ -25,7 +27,7 @@ const LandingPage: React.FC<LandingPageProps> = ({ onStart, onHistory, profile }
           {profile && rank && levelInfo && (
             <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}
               className="inline-flex items-center gap-3 px-4 py-2 card-elevated rounded-full mb-8">
-              <img src={profile.avatar} className="w-8 h-8 rounded-full" alt="" />
+              <img src={profile.avatar} crossOrigin="anonymous" className="w-8 h-8 rounded-full" alt="" />
               <span className="text-sm font-semibold text-gray-900">{profile.name}</span>
               <span className="chip-filled text-xs">{rank.label} · Lv.{levelInfo.level}</span>
             </motion.div>

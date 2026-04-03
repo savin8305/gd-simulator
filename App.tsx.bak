@@ -385,7 +385,7 @@ const App: React.FC = () => {
                 <p className="text-xs font-semibold text-gray-900 leading-none">{userProfile.name}</p>
                 {playerProfile && <p className="text-[10px] text-blue-500 font-medium">{getRankFromXP(playerProfile.xp).label}</p>}
               </div>
-              <img src={userProfile.avatar} className="w-7 h-7 rounded-full border border-gray-200" alt="" />
+              <img src={userProfile.avatar} crossOrigin="anonymous" className="w-7 h-7 rounded-full border border-gray-200" alt="" />
             </div>
           ) : (
             <button onClick={() => setStage(GDStage.LOGIN)} className="btn-primary px-4 py-2 text-xs">Sign In</button>

@@ -34,6 +34,11 @@ const PROVIDER_CONFIG: Record<AIProvider, { baseUrl: string; defaultModel: strin
     defaultModel: 'gemini-2.5-flash',
     evalModel: 'gemini-2.5-pro',
   },
+  claude: {
+    baseUrl: 'https://api.anthropic.com/v1',
+    defaultModel: 'claude-sonnet-4-6',
+    evalModel: 'claude-sonnet-4-6',
+  },
 };
 
 // ── Key pool ──
@@ -61,11 +66,11 @@ function pickKey(provider: AIProvider): string | null {
 }
 
 /** Returns the best available cloud provider that has keys configured */
-export function getBestProvider(preferredOrder: AIProvider[] = ['groq', 'gemini', 'openai']): AIProvider | null {
+export function getBestProvider(preferredOrder: AIProvider[] = ['groq', 'gemini', 'openai', 'claude']): AIProvider | null {
   for (const p of preferredOrder) {
     if (getKeysForProvider(p).length > 0) return p;
   }
-  if (process.env.GEMINI_API_KEY || process.env.API_KEY) return 'gemini';
+  if (process.env.NEXT_PUBLIC_GEMINI_API_KEY || process.env.NEXT_PUBLIC_API_KEY) return 'gemini';
   return null;
 }
 
@@ -82,7 +87,7 @@ export function isAnyProviderAvailable(): boolean {
 // ── Gemini client (for Live API — cloud only) ──
 
 export function getGeminiClient(): GoogleGenAI {
-  const key = pickKey('gemini') || process.env.GEMINI_API_KEY || process.env.API_KEY || '';
+  const key = pickKey('gemini') || process.env.NEXT_PUBLIC_GEMINI_API_KEY || process.env.NEXT_PUBLIC_API_KEY || '';
   if (!key) throw new Error('No Gemini API key configured. Add one in API Keys page.');
   return new GoogleGenAI({ apiKey: key });
 }
@@ -135,6 +140,50 @@ async function callGemini(prompt: string, systemInstruction?: string, model?: st
     config: { systemInstruction, responseMimeType: 'application/json' },
   });
   return response.text || '';
+}
+
+// ── Claude (Anthropic) call ──
+
+async function callClaude(
+  prompt: string,
+  systemInstruction?: string,
+  model?: string,
+): Promise<string> {
+  const key = pickKey('claude');
+  if (!key) throw new Error('No Claude API key configured. Add one in API Keys page.');
+
+  const config = PROVIDER_CONFIG.claude;
+  const messages: { role: string; content: string }[] = [
+    { role: 'user', content: prompt },
+  ];
+
+  const body: any = {
+    model: model || config.defaultModel,
+    messages,
+    max_tokens: 4096,
+    temperature: 0.7,
+  };
+  if (systemInstruction) body.system = systemInstruction;
+
+  const res = await fetch(`${config.baseUrl}/messages`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': key,
+      'anthropic-version': '2023-06-01',
+      'anthropic-dangerous-direct-browser-access': 'true',
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    const msg = err?.error?.message || `Claude API error: ${res.status}`;
+    throw new Error(msg);
+  }
+
+  const data = await res.json();
+  return data.content?.[0]?.text || '';
 }
 
 // ── Retry logic ──
@@ -198,6 +247,9 @@ export async function generateText(opts: GenerateOptions): Promise<string> {
     if (provider === 'gemini') {
       return callGemini(opts.prompt, opts.systemInstruction, model);
     }
+    if (provider === 'claude') {
+      return callClaude(opts.prompt, opts.systemInstruction, model);
+    }
     return callOpenAICompatible(provider as AIProvider, opts.prompt, opts.systemInstruction, model);
   }, 3, opts.onRetry);
 }
@@ -207,6 +259,7 @@ export const PROVIDER_INFO: Record<AIProvider, { label: string; description: str
   groq: { label: 'Groq', description: 'Llama 3.3 70B — blazing fast inference', freeNote: 'Free tier available' },
   openai: { label: 'OpenAI', description: 'GPT-4o-mini — high quality', freeNote: 'Paid' },
   gemini: { label: 'Google Gemini', description: 'Gemini 2.5 Flash/Pro + Live Audio', freeNote: 'Free tier available' },
+  claude: { label: 'Claude (Anthropic)', description: 'Claude Sonnet 4.6 — nuanced reasoning', freeNote: 'Paid' },
 };
 
 // Re-export Gemini audio utils for DiscussionView (cloud mode only)

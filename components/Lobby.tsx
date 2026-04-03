@@ -1,8 +1,10 @@
+'use client';
+
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { AI_PARTICIPANTS, DIFFICULTY_CONFIGS, CONTEXT_INFO } from '../constants';
 import { AITraits, SimulationContext, Participant, VoiceName, DifficultyLevel, GameMode } from '../types';
-import { getBestProvider } from '../services/aiService';
+import { getBestProvider, getKeysForProvider } from '../services/aiService';
 import { isModelReady, getModelStatus, getModelProgress } from '../services/localLLM';
 
 interface LobbyProps {
@@ -17,6 +19,7 @@ const Lobby: React.FC<LobbyProps> = ({ onStart, onMultiplayer, modelLoaded }) =>
   const [difficulty, setDifficulty] = useState<DifficultyLevel>('MEDIUM');
   const [currentAIs, setCurrentAIs] = useState<Participant[]>(AI_PARTICIPANTS);
   const [expandedAI, setExpandedAI] = useState<string | null>(null);
+  const [aiCoParticipant, setAiCoParticipant] = useState<'none' | 'claude' | 'local'>('none');
 
   const [stances, setStances] = useState<Record<string, string>>(Object.fromEntries(AI_PARTICIPANTS.map(p => [p.id, ''])));
   const [traits, setTraits] = useState<Record<string, AITraits>>(Object.fromEntries(AI_PARTICIPANTS.map(p => [p.id, {
@@ -43,7 +46,46 @@ const Lobby: React.FC<LobbyProps> = ({ onStart, onMultiplayer, modelLoaded }) =>
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (name.trim()) onStart(name, stances, traits, context, currentAIs, difficulty, 'GROUP_DISCUSSION');
+    if (!name.trim()) return;
+
+    let finalAIs = [...currentAIs];
+
+    // Add AI co-participant if selected
+    if (aiCoParticipant === 'claude') {
+      const claudeParticipant: Participant = {
+        id: 'ai-claude',
+        name: 'Claude (AI)',
+        role: 'Intelligent Analyst',
+        description: 'A highly capable AI that provides nuanced, well-reasoned perspectives. Balanced between logic and empathy.',
+        isAI: true,
+        gender: 'MALE',
+        voiceName: 'Zephyr',
+        avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Claude&eyebrows=default&mouth=smile&eyes=default&skinColor=light',
+        speaking: false,
+        stance: 'Provide thoughtful, balanced analysis. Engage with other participants\' points directly.',
+      };
+      finalAIs.push(claudeParticipant);
+      stances['ai-claude'] = claudeParticipant.stance || '';
+      traits['ai-claude'] = { aggression: 25, talkativeness: 65, logicVsEmotion: 35, formality: 75 };
+    } else if (aiCoParticipant === 'local') {
+      const localParticipant: Participant = {
+        id: 'ai-local',
+        name: 'Nova (AI)',
+        role: 'Local AI Thinker',
+        description: 'A browser-based AI participant that provides quick, context-aware responses using local inference.',
+        isAI: true,
+        gender: 'FEMALE',
+        voiceName: 'Kore',
+        avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Nova&eyebrows=raisedExcited&mouth=default&eyes=happy',
+        speaking: false,
+        stance: 'Engage naturally in the discussion. Share perspectives and build on others\' points.',
+      };
+      finalAIs.push(localParticipant);
+      stances['ai-local'] = localParticipant.stance || '';
+      traits['ai-local'] = { aggression: 40, talkativeness: 55, logicVsEmotion: 50, formality: 60 };
+    }
+
+    onStart(name, stances, traits, context, finalAIs, difficulty, 'GROUP_DISCUSSION');
   };
 
   const cloudProvider = getBestProvider();
@@ -89,6 +131,56 @@ const Lobby: React.FC<LobbyProps> = ({ onStart, onMultiplayer, modelLoaded }) =>
         </div>
       </div>
 
+      {/* AI Co-Participant — Claude or Local LLM joins the GD */}
+      <div className="card p-4 mb-6">
+        <div className="flex items-center gap-3 mb-3">
+          <div className="w-10 h-10 rounded-lg bg-purple-50 flex items-center justify-center">
+            <i className="fa-solid fa-brain text-purple-600 text-sm" />
+          </div>
+          <div className="flex-1">
+            <p className="text-sm font-semibold text-gray-900">AI Co-Participant</p>
+            <p className="text-xs text-gray-400">Add Claude or Local LLM as an active GD participant</p>
+          </div>
+        </div>
+        <div className="grid grid-cols-3 gap-2">
+          <button type="button" onClick={() => setAiCoParticipant('none')}
+            className={`px-3 py-2.5 rounded-lg text-sm font-medium border transition-all ${
+              aiCoParticipant === 'none' ? 'bg-gray-100 border-gray-300 text-gray-800' : 'border-gray-100 text-gray-500 hover:bg-gray-50'
+            }`}>
+            <i className="fa-solid fa-xmark mr-1.5 text-xs" />None
+          </button>
+          <button type="button" onClick={() => setAiCoParticipant('claude')}
+            disabled={!getKeysForProvider('claude').length}
+            className={`px-3 py-2.5 rounded-lg text-sm font-medium border transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
+              aiCoParticipant === 'claude' ? 'bg-purple-50 border-purple-300 text-purple-700' : 'border-gray-100 text-gray-500 hover:bg-purple-50/50'
+            }`}>
+            <i className="fa-solid fa-brain mr-1.5 text-xs" />Claude
+          </button>
+          <button type="button" onClick={() => setAiCoParticipant('local')}
+            disabled={!modelLoaded}
+            className={`px-3 py-2.5 rounded-lg text-sm font-medium border transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
+              aiCoParticipant === 'local' ? 'bg-green-50 border-green-300 text-green-700' : 'border-gray-100 text-gray-500 hover:bg-green-50/50'
+            }`}>
+            <i className="fa-solid fa-microchip mr-1.5 text-xs" />Local LLM
+          </button>
+        </div>
+        {aiCoParticipant !== 'none' && (
+          <div className={`mt-2 px-3 py-2 rounded-lg text-xs ${
+            aiCoParticipant === 'claude' ? 'bg-purple-50 text-purple-600' : 'bg-green-50 text-green-600'
+          }`}>
+            <i className="fa-solid fa-circle-info mr-1" />
+            {aiCoParticipant === 'claude'
+              ? 'Claude will join as "Claude (AI)" — an intelligent, balanced participant using Anthropic API.'
+              : 'Local LLM will join as "Nova (AI)" — a browser-based AI participant. Responses may be slower.'}
+          </div>
+        )}
+        {aiCoParticipant === 'claude' && !getKeysForProvider('claude').length && (
+          <p className="mt-2 text-xs text-red-500">
+            <i className="fa-solid fa-triangle-exclamation mr-1" />Add a Claude API key in API Keys to enable this.
+          </p>
+        )}
+      </div>
+
       {/* Play Mode Toggle */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-8">
         <div className="card p-4 border-blue-200 bg-blue-50/50 flex items-center gap-3">
@@ -125,7 +217,7 @@ const Lobby: React.FC<LobbyProps> = ({ onStart, onMultiplayer, modelLoaded }) =>
               placeholder="Enter your name" className="input-field" required />
             {name && (
               <div className="flex items-center gap-3 mt-4 p-3 bg-gray-50 rounded-lg">
-                <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${name}`} className="w-10 h-10 rounded-full" alt="" />
+                <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${name}`} crossOrigin="anonymous" className="w-10 h-10 rounded-full" alt="" />
                 <div>
                   <p className="text-sm font-semibold text-gray-900">{name}</p>
                   <p className="text-xs text-gray-400">Candidate</p>
@@ -192,7 +284,7 @@ const Lobby: React.FC<LobbyProps> = ({ onStart, onMultiplayer, modelLoaded }) =>
                   <div key={p.id} className="border border-gray-100 rounded-lg overflow-hidden hover:border-gray-200 transition-colors">
                     <button type="button" onClick={() => setExpandedAI(isExpanded ? null : p.id)}
                       className="w-full flex items-center gap-3 p-3.5 text-left">
-                      <img src={p.avatar} className="w-10 h-10 rounded-lg bg-gray-100" alt="" />
+                      <img src={p.avatar} crossOrigin="anonymous" className="w-10 h-10 rounded-lg bg-gray-100" alt="" />
                       <div className="flex-1 min-w-0">
                         <p className="text-sm font-semibold text-gray-900">{p.name}</p>
                         <p className="text-xs text-gray-400 truncate">{p.role}</p>

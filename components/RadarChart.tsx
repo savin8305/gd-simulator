@@ -1,3 +1,5 @@
+'use client';
+
 import React, { useMemo, useEffect, useRef } from 'react';
 import gsap from 'gsap';
 

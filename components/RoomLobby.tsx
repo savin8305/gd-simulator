@@ -1,3 +1,5 @@
+'use client';
+
 import React, { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { socketService, checkServerAvailable, ConnectionStatus, RoomInfo } from '../services/socketService';
@@ -293,7 +295,7 @@ const RoomLobby: React.FC<RoomLobbyProps> = ({ userName, userAvatar, onStartSolo
                 {currentRoom.participants.map((p: any) => (
                   <div key={p.id} className="flex items-center gap-3 p-3 rounded-xl bg-[#0a0e1a] border border-slate-700/20">
                     <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${p.name}`}
-                      className="w-8 h-8 rounded-lg border border-cyan-500/20" alt="" />
+                      crossOrigin="anonymous" className="w-8 h-8 rounded-lg border border-cyan-500/20" alt="" />
                     <span className="text-sm font-semibold text-white font-body">{p.name}</span>
                     {p.isHost && (
                       <span className="text-[9px] font-bold px-2 py-0.5 rounded-md bg-purple-500/10 text-purple-400 border border-purple-500/20 font-gaming">HOST</span>

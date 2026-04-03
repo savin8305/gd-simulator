@@ -85,7 +85,7 @@ export interface GDMessage {
   isUser: boolean;
 }
 
-export type AIProvider = 'gemini' | 'groq' | 'openai';
+export type AIProvider = 'gemini' | 'groq' | 'openai' | 'claude';
 export type EngineMode = 'local' | 'cloud';
 export type PlayMode = 'solo' | 'multiplayer';
 

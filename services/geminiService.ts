@@ -5,11 +5,12 @@ import { GoogleGenAI } from "@google/genai";
  * Extracts all available keys from the environment and localStorage.
  */
 const getApiKeyPool = () => {
-  const envRaw = process.env.API_KEY || process.env.GEMINI_API_KEY || "";
+  const envRaw = process.env.NEXT_PUBLIC_API_KEY || process.env.NEXT_PUBLIC_GEMINI_API_KEY || "";
   const envKeys = envRaw.split(",").map(k => k.trim()).filter(Boolean);
   
   let storedKeys: { key: string; isDefault: boolean }[] = [];
   try {
+    if (typeof window === 'undefined') return envKeys.map(k => ({ key: k, isDefault: false }));
     const local = localStorage.getItem('arena_user_keys');
     if (local) {
       const parsed = JSON.parse(local);
@@ -40,7 +41,7 @@ const getApiKeyPool = () => {
 export const getGeminiClient = () => {
   const pool = getApiKeyPool();
   if (pool.length === 0) {
-    const envKey = process.env.API_KEY || process.env.GEMINI_API_KEY || "";
+    const envKey = process.env.NEXT_PUBLIC_API_KEY || process.env.NEXT_PUBLIC_GEMINI_API_KEY || "";
     if (!envKey) {
       throw new Error("No API key configured. Please add a Gemini API key in the API Bridge.");
     }

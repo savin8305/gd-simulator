@@ -1,6 +1,6 @@
 interface Window {
   aistudio?: {
-    hasSelectedApiKey: () => Promise<boolean>;
-    openSelectKey: () => Promise<void>;
+    hasSelectedApiKey?: () => boolean;
+    openSelectKey?: () => Promise<void>;
   };
 }

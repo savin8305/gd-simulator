@@ -1,3 +1,5 @@
+'use client';
+
 import React from 'react';
 
 // React 19 class component workaround
@@ -51,5 +53,5 @@ class ErrorBoundaryInner extends (_React.Component as any) {
   }
 }
 
-const ErrorBoundary = ErrorBoundaryInner as React.ComponentType<Props>;
+const ErrorBoundary = ErrorBoundaryInner as unknown as React.ComponentType<Props>;
 export default ErrorBoundary;

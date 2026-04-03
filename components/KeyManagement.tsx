@@ -1,10 +1,12 @@
+'use client';
+
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { UserApiKey, AIProvider } from '../types';
 import { PROVIDER_INFO } from '../services/aiService';
 
 const KEY_STORAGE = 'arena_user_keys';
-const PROVIDERS: AIProvider[] = ['groq', 'gemini', 'openai'];
+const PROVIDERS: AIProvider[] = ['groq', 'gemini', 'openai', 'claude'];
 
 const KeyManagement: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   const [keys, setKeys] = useState<UserApiKey[]>([]);
@@ -33,8 +35,8 @@ const KeyManagement: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   const toggleStatus = (id: string) => saveKeys(keys.map(k => k.id === id ? { ...k, isActive: !k.isActive } : k));
   const setDefault = (id: string) => { const t = keys.find(k => k.id === id); if (!t) return; saveKeys(keys.map(k => ({ ...k, isDefault: k.provider === t.provider ? k.id === id : k.isDefault, isActive: k.id === id ? true : k.isActive }))); notify('success', 'Default updated.'); };
 
-  const pColors: Record<AIProvider, string> = { groq: 'text-orange-600 bg-orange-50', openai: 'text-green-600 bg-green-50', gemini: 'text-blue-600 bg-blue-50' };
-  const pIcons: Record<AIProvider, string> = { groq: 'fa-bolt', openai: 'fa-robot', gemini: 'fa-gem' };
+  const pColors: Record<AIProvider, string> = { groq: 'text-orange-600 bg-orange-50', openai: 'text-green-600 bg-green-50', gemini: 'text-blue-600 bg-blue-50', claude: 'text-purple-600 bg-purple-50' };
+  const pIcons: Record<AIProvider, string> = { groq: 'fa-bolt', openai: 'fa-robot', gemini: 'fa-gem', claude: 'fa-brain' };
 
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="max-w-4xl mx-auto px-6 py-10 pb-24">

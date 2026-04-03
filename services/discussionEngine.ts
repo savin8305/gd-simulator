@@ -1,9 +1,14 @@
 /**
- * Discussion Engine — ALWAYS produces a response, never hangs.
+ * Discussion Engine — Real-time group discussion with multiple AI participants.
  *
- * 1. Cloud API (Groq/Gemini/OpenAI) → <1s
+ * 1. Cloud API (Groq/Gemini/OpenAI/Claude) → <1s
  * 2. Local model (SmolLM2-135M) → 2-8s
  * 3. Smart fallback → instant, context-aware, never repetitive
+ *
+ * Supports:
+ * - Single response (one AI at a time)
+ * - Multi-response (1-3 AIs respond in sequence for real-time feel)
+ * - Proactive responses (AI speaks without user prompting)
  */
 
 import { generateText, getBestProvider } from './aiService';
@@ -25,7 +30,6 @@ function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
 }
 
 export async function generateResponse(ctx: DiscussionContext): Promise<{ speaker: string; text: string }> {
-  // Priority: Local LLM first (user wants their own AI), then cloud, then templates
   if (isModelReady()) {
     try {
       console.log('[Engine] Using LOCAL LLM');
@@ -45,11 +49,114 @@ export async function generateResponse(ctx: DiscussionContext): Promise<{ speake
   return generateSmartFallback(ctx);
 }
 
+/**
+ * Generate multiple AI responses for a more realistic group discussion.
+ * Returns 1-3 responses from different participants with suggested delays.
+ */
+export async function generateMultiResponse(
+  ctx: DiscussionContext,
+  maxResponses: number = 3,
+): Promise<{ speaker: string; text: string; delay: number }[]> {
+  const responses: { speaker: string; text: string; delay: number }[] = [];
+
+  // First response — fast
+  const first = await generateResponse(ctx);
+  if (first) {
+    responses.push({ ...first, delay: 0 });
+  }
+
+  // Determine how many follow-ups (based on difficulty and randomness)
+  const diffMultiplier = ctx.difficulty === 'EASY' ? 0.3 : ctx.difficulty === 'HARD' ? 0.7 : ctx.difficulty === 'EXTREME' ? 0.9 : 0.5;
+  const followUpCount = Math.min(
+    maxResponses - 1,
+    Math.floor(Math.random() * 2 + diffMultiplier), // 0-2 follow-ups
+  );
+
+  for (let i = 0; i < followUpCount; i++) {
+    const updatedCtx = {
+      ...ctx,
+      history: [
+        ...ctx.history,
+        ...responses.map(r => ({ sender: r.speaker, text: r.text, isUser: false })),
+      ],
+    };
+
+    try {
+      const cloud = getBestProvider();
+      let result: { speaker: string; text: string } | null = null;
+
+      if (cloud) {
+        result = await withTimeout(generateCloudFollowUp(updatedCtx, responses.map(r => r.speaker)), 8000, 'FollowUp');
+      }
+      if (!result) {
+        result = generateSmartFallback(updatedCtx, responses.map(r => r.speaker));
+      }
+
+      // Natural delay between responses (1.5s - 4s)
+      const delay = 1500 + Math.random() * 2500;
+      responses.push({ ...result, delay });
+    } catch (e) {
+      console.warn('[Engine] Follow-up failed:', e);
+      // Use smart fallback for follow-ups
+      const fb = generateSmartFallback(updatedCtx, responses.map(r => r.speaker));
+      responses.push({ ...fb, delay: 2000 + Math.random() * 2000 });
+    }
+  }
+
+  return responses;
+}
+
+/**
+ * Generate a proactive AI response (when no user has spoken for a while).
+ * AI participants continue the discussion among themselves.
+ */
+export async function generateProactiveResponse(ctx: DiscussionContext): Promise<{ speaker: string; text: string } | null> {
+  const cloud = getBestProvider();
+  if (cloud) {
+    try {
+      return await withTimeout(generateCloudProactive(ctx), 8000, 'Proactive');
+    } catch (e) { console.warn('[Engine] Proactive cloud failed:', e); }
+  }
+
+  if (isModelReady()) {
+    try {
+      return await withTimeout(generateLocalFallback(ctx), 15000, 'ProactiveLocal');
+    } catch (e) { console.warn('[Engine] Proactive local failed:', e); }
+  }
+
+  return generateSmartFallback(ctx);
+}
+
 async function generateCloudResponse(ctx: DiscussionContext): Promise<{ speaker: string; text: string }> {
   const recent = ctx.history.slice(-6).map(m => `${m.sender}: ${m.text}`).join('\n');
   const result = await generateText({
-    prompt: `Group Discussion: "${ctx.topic}". Difficulty: ${ctx.difficulty}.\nParticipants:\n${ctx.personaInstructions}\n\nConversation:\n${recent || '(Starting)'}\n\n${ctx.history.length === 0 ? 'Make an opening statement' : `${ctx.userName} just spoke. Respond`} as ONE AI participant.\nFormat: [Name]: your response (2-3 sentences max)`,
-    systemInstruction: 'Simulate ONE GD participant. Use [Name]: format. Short, relevant, engaging.',
+    prompt: `Group Discussion: "${ctx.topic}". Difficulty: ${ctx.difficulty}.\nParticipants:\n${ctx.personaInstructions}\n\nConversation:\n${recent || '(Starting)'}\n\n${ctx.history.length === 0 ? 'Make an opening statement' : `${ctx.userName} just spoke. Respond`} as ONE AI participant.\nFormat: [Name]: your response (2-3 sentences max, be concise and natural)`,
+    systemInstruction: 'Simulate ONE GD participant. Use [Name]: format. Keep responses SHORT (2-3 sentences), natural, and conversational like a real group discussion. No long monologues.',
+  });
+  return parseResponse(result, ctx);
+}
+
+async function generateCloudFollowUp(
+  ctx: DiscussionContext,
+  excludeSpeakers: string[],
+): Promise<{ speaker: string; text: string }> {
+  const recent = ctx.history.slice(-8).map(m => `${m.sender}: ${m.text}`).join('\n');
+  const excluded = excludeSpeakers.map(s => s.split(' ')[0]).join(', ');
+
+  const result = await generateText({
+    prompt: `Group Discussion: "${ctx.topic}". Difficulty: ${ctx.difficulty}.\nParticipants:\n${ctx.personaInstructions}\n\nConversation:\n${recent}\n\nRespond as a DIFFERENT participant (NOT ${excluded}). React to what was just said — agree, disagree, or build on it.\nFormat: [Name]: your response (1-2 sentences, quick and natural)`,
+    systemInstruction: `Simulate ONE GD participant who is NOT ${excluded}. Use [Name]: format. Very short (1-2 sentences), reactive, natural. Like a real group discussion where people jump in quickly.`,
+  });
+  return parseResponse(result, ctx, excludeSpeakers);
+}
+
+async function generateCloudProactive(ctx: DiscussionContext): Promise<{ speaker: string; text: string }> {
+  const recent = ctx.history.slice(-6).map(m => `${m.sender}: ${m.text}`).join('\n');
+  const recentSpeakers = ctx.history.slice(-2).map(m => m.sender.split(' ')[0]).join(', ');
+
+  const result = await generateText({
+    prompt: `Group Discussion: "${ctx.topic}". Difficulty: ${ctx.difficulty}.\nParticipants:\n${ctx.personaInstructions}\n\nConversation so far:\n${recent}\n\nThere's a pause in the discussion. A participant (NOT ${recentSpeakers}) jumps in to continue the conversation — either introducing a new angle, challenging a previous point, or asking a thought-provoking question.\nFormat: [Name]: your response (1-2 sentences, natural and engaging)`,
+    systemInstruction: `Simulate ONE GD participant continuing a discussion during a natural pause. NOT ${recentSpeakers}. Use [Name]: format. Short (1-2 sentences), engaging, moves the discussion forward.`,
   });
   return parseResponse(result, ctx);
 }
@@ -59,13 +166,15 @@ async function generateLocalFallback(ctx: DiscussionContext): Promise<{ speaker:
   return parseResponse(r, ctx);
 }
 
-// ── Smart contextual fallback — uses the topic and last message to generate relevant responses ──
+// ── Smart contextual fallback ──
 
-function generateSmartFallback(ctx: DiscussionContext): { speaker: string; text: string } {
+function generateSmartFallback(ctx: DiscussionContext, excludeSpeakers: string[] = []): { speaker: string; text: string } {
   const lastUserMsg = [...ctx.history].reverse().find(m => m.isUser)?.text || '';
-  const recentSpeakers = ctx.history.slice(-3).map(m => m.sender);
+  const recentSpeakers = [
+    ...ctx.history.slice(-3).map(m => m.sender),
+    ...excludeSpeakers,
+  ];
 
-  // Choose persona that hasn't spoken recently
   const allPersonas = [
     { name: 'Ankit (Analytical)', style: 'analytical' },
     { name: 'Aria (Aggressive)', style: 'aggressive' },
@@ -76,45 +185,42 @@ function generateSmartFallback(ctx: DiscussionContext): { speaker: string; text:
   const available = allPersonas.filter(p => !recentSpeakers.some(s => s.includes(p.name.split(' ')[0])));
   const persona = available.length > 0 ? available[Math.floor(Math.random() * available.length)] : allPersonas[Math.floor(Math.random() * allPersonas.length)];
 
-  // Extract key words from user's last message or topic
   const source = lastUserMsg || ctx.topic;
   const keywords = source.toLowerCase().split(/\s+/).filter(w => w.length > 4).slice(0, 3);
   const topicRef = ctx.topic.length > 40 ? ctx.topic.slice(0, 40) + '...' : ctx.topic;
 
-  // Response templates per persona style — uses topic and keywords for relevance
   const templates: Record<string, string[]> = {
     analytical: [
-      `Looking at the data around ${topicRef}, the evidence suggests we need a more nuanced perspective. The key metrics we should consider are often overlooked in surface-level analysis.`,
-      `If we examine this empirically, the research on ${keywords[0] || 'this topic'} shows a more complex picture than what's being presented. We should base our arguments on facts, not assumptions.`,
-      `The statistics tell a different story. When we look at ${keywords[0] || 'the core issue'} through a quantitative lens, the conclusions aren't as straightforward as they might seem.`,
-      `From a systems-thinking perspective, ${topicRef} involves multiple interconnected factors. Isolating just one variable gives us an incomplete picture.`,
-      `Let me bring in some objectivity here. The peer-reviewed literature on ${keywords[0] || 'this subject'} actually supports a more balanced position than either extreme.`,
+      `The data on ${topicRef} suggests we need a more nuanced view. Key metrics are often overlooked.`,
+      `If we look empirically at ${keywords[0] || 'this topic'}, the picture is more complex. Let's stick to facts.`,
+      `The statistics tell a different story about ${keywords[0] || 'the core issue'}. Not as straightforward.`,
+      `From a systems perspective, ${topicRef} has multiple interconnected factors we're missing.`,
+      `The research on ${keywords[0] || 'this'} supports a more balanced position than either extreme.`,
     ],
     aggressive: [
-      `I fundamentally disagree with that take on ${topicRef}. That argument falls apart the moment you consider real-world implementation. We need to be more rigorous in our thinking.`,
-      `That's a convenient position, but it ignores the elephant in the room. The real issue with ${keywords[0] || 'this'} is that nobody wants to address the structural problems.`,
-      `With all due respect, that reasoning has serious flaws. If ${keywords[0] || 'this approach'} actually worked, we wouldn't be having this discussion in the first place.`,
-      `No. That's exactly the kind of surface-level thinking that perpetuates the problem. ${topicRef} demands bold solutions, not cautious half-measures.`,
-      `I've heard that argument before, and it never holds up under scrutiny. The reality of ${keywords[0] || 'this situation'} is far more complex and urgent than you're suggesting.`,
+      `I disagree. That argument on ${topicRef} falls apart in the real world.`,
+      `That ignores the elephant in the room about ${keywords[0] || 'this'}. Nobody wants to address the structural issues.`,
+      `That reasoning has serious flaws. If ${keywords[0] || 'this'} worked, we wouldn't be debating it.`,
+      `That's surface-level thinking. ${topicRef} demands bold solutions, not half-measures.`,
+      `I've heard that before and it never holds up. ${keywords[0] || 'This'} is far more urgent than you're suggesting.`,
     ],
     empathetic: [
-      `I hear what you're saying, and I think we need to consider how ${topicRef} affects everyday people. The human cost of getting this wrong is significant.`,
-      `That's a valid perspective. But when we talk about ${keywords[0] || 'these issues'}, we sometimes forget the lived experiences of those most affected. Their voices matter too.`,
-      `I appreciate your point, and I'd add that the social dimension of ${topicRef} often gets overshadowed by economic arguments. Real people's lives are at stake.`,
-      `Both sides have merit here. What concerns me is the impact on vulnerable communities. When we discuss ${keywords[0] || 'this topic'}, we should center the people affected.`,
-      `Understanding each other's perspectives is crucial. The emotional and psychological dimensions of ${topicRef} are just as important as the practical ones.`,
+      `I hear you, but how does ${topicRef} affect everyday people? The human cost matters.`,
+      `Valid point, but we forget the lived experiences of those most affected by ${keywords[0] || 'these issues'}.`,
+      `The social dimension of ${topicRef} gets overshadowed by economic arguments. Real lives are at stake.`,
+      `Both sides have merit. But what about vulnerable communities when we discuss ${keywords[0] || 'this'}?`,
+      `Understanding each other matters. The emotional dimensions of ${topicRef} are equally important.`,
     ],
     pragmatic: [
-      `Let me try to find common ground here. On ${topicRef}, I think the practical path forward combines elements from several perspectives we've heard.`,
-      `Good points from everyone. But the real question is — what can we actually implement? Regarding ${keywords[0] || 'this issue'}, we need solutions that work in the real world, not just in theory.`,
-      `I want to synthesize what's been said. There are clear trade-offs with ${topicRef}, and the most effective approach is likely a phased implementation.`,
-      `The ideal and the practical are often different. For ${keywords[0] || 'this challenge'}, I'd suggest we focus on achievable first steps rather than perfect end-states.`,
-      `Let me summarize the key tensions here around ${topicRef}. Both sides raise valid concerns. The path forward requires balancing these competing priorities.`,
+      `Let me find common ground. On ${topicRef}, the practical path combines several perspectives.`,
+      `Good points, but what can we implement? For ${keywords[0] || 'this'}, we need real-world solutions.`,
+      `Let me synthesize — ${topicRef} has clear trade-offs. A phased approach might work best.`,
+      `The ideal and practical differ. For ${keywords[0] || 'this'}, let's focus on achievable first steps.`,
+      `Let me summarize the tensions around ${topicRef}. Both sides raise valid concerns.`,
     ],
   };
 
   const options = templates[persona.style] || templates.pragmatic;
-  // Pick a response that we haven't used recently (based on simple hash)
   const usedTexts = ctx.history.filter(m => !m.isUser).map(m => m.text.slice(0, 20));
   const unused = options.filter(o => !usedTexts.some(u => o.startsWith(u.slice(0, 15))));
   const text = unused.length > 0 ? unused[Math.floor(Math.random() * unused.length)] : options[Math.floor(Math.random() * options.length)];
@@ -122,22 +228,34 @@ function generateSmartFallback(ctx: DiscussionContext): { speaker: string; text:
   return { speaker: persona.name, text };
 }
 
-function parseResponse(raw: string, ctx: DiscussionContext): { speaker: string; text: string } {
+function parseResponse(raw: string, ctx: DiscussionContext, excludeSpeakers: string[] = []): { speaker: string; text: string } {
   const cleaned = raw.trim();
-  if (!cleaned) return generateSmartFallback(ctx);
+  if (!cleaned) return generateSmartFallback(ctx, excludeSpeakers);
 
   const m1 = cleaned.match(/^\[([^\]]+)\]:\s*([\s\S]*)/);
-  if (m1 && m1[2].trim()) return { speaker: m1[1].trim(), text: m1[2].trim() };
+  if (m1 && m1[2].trim()) {
+    const result = { speaker: m1[1].trim(), text: m1[2].trim() };
+    if (excludeSpeakers.some(s => result.speaker.includes(s.split(' ')[0]))) {
+      return generateSmartFallback(ctx, excludeSpeakers);
+    }
+    return result;
+  }
 
   const m2 = cleaned.match(/^([A-Z][a-z]+(?:\s*\([^)]*\))?)\s*:\s*([\s\S]*)/);
-  if (m2 && m2[2].trim()) return { speaker: m2[1].trim(), text: m2[2].trim() };
+  if (m2 && m2[2].trim()) {
+    const result = { speaker: m2[1].trim(), text: m2[2].trim() };
+    if (excludeSpeakers.some(s => result.speaker.includes(s.split(' ')[0]))) {
+      return generateSmartFallback(ctx, excludeSpeakers);
+    }
+    return result;
+  }
 
   if (cleaned.length > 15) {
-    const fb = generateSmartFallback(ctx);
+    const fb = generateSmartFallback(ctx, excludeSpeakers);
     return { speaker: fb.speaker, text: cleaned };
   }
 
-  return generateSmartFallback(ctx);
+  return generateSmartFallback(ctx, excludeSpeakers);
 }
 
 export async function generateEvaluation(

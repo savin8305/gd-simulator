@@ -27,7 +27,12 @@ export interface SpeechVoiceConfig {
 
 // ── SpeechRecognition wrapper ──
 
-const SpeechRecognitionAPI = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+const getSpeechRecognitionAPI = () =>
+  typeof window !== 'undefined' ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition : null;
+
+const SpeechRecognitionAPI = typeof window !== 'undefined'
+  ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+  : null;
 
 export function isSpeechRecognitionSupported(): boolean {
   return !!SpeechRecognitionAPI;
